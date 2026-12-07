@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Builder, ByteBuffer } from "flatbuffers";
 import app from "../src/Hono.js";
@@ -10,6 +11,16 @@ import { Response as processResponse } from "../src/process/Response.mjs";
 const flatBufferType = "application/vnd.apple.flatbuffer";
 const path = "/api/v3/weather/zh-Hans/22.54/114.06?country=CN&dataSets=currentWeather,forecastHourly,marineForecast";
 const proxyConfig = encodeConfigPayload(JSON.stringify({ Weather: { Provider: "ColorfulClouds", Replace: ["CN"] } }));
+
+test("Vercel dispatches bare and configured v2/v3 routes to the Hono entry point", () => {
+    const { routes } = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+    for (const version of ["v2", "v3"]) {
+        for (const prefix of ["", `/p/${proxyConfig}`]) {
+            const route = routes.find(({ src }) => new RegExp(`^${src}$`).test(`${prefix}/api/${version}/weather/zh-Hans/22.54/114.06`));
+            assert.equal(route?.dest, "src/Vercel.js");
+        }
+    }
+});
 
 function table(buffer, position, slot) {
     const offset = buffer.__offset(position, 4 + 2 * slot);
