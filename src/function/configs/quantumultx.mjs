@@ -26,6 +26,8 @@ host, tether.edge.apple, reject
 # __AIR_QUALITY_SCALE_PROXY_END__
 # 🌤 WeatherKit.api.v2.weather.response
 ^https?:\\/\\/weatherkit\\.apple\\.com\\/api\\/v2\\/weather\\/(.*) url 307 https://__HOST__/api/v2/weather/$1
+# 🌤 WeatherKit.api.v3.weather.response
+^https?:\\/\\/weatherkit\\.apple\\.com\\/api\\/v3\\/weather\\/(.*) url 307 https://__HOST__/api/v3/weather/$1
 # 🌤 WeatherKit.api.v1.weatherAlerts.response
 ^https?:\\/\\/weatherkit\\.apple\\.com\\/api\\/v1\\/weatherAlerts\\?([^#]*&ids=[^&#]*-[0-9]{9}(?:&[^#]*)?)$ url 307 https://__HOST__/api/v1/weatherAlerts?$1
 

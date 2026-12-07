@@ -21,7 +21,7 @@ AND,((IP-CIDR6,2620:149::/32,no-resolve),(PROTOCOL,UDP),(DEST-PORT,443)),REJECT-
 AND,((IP-CIDR6,2a01:b740::/32,no-resolve),(PROTOCOL,UDP),(DEST-PORT,443)),REJECT-NO-DROP
 AND,((IP-CIDR,63.92.224.0/19,no-resolve),(PROTOCOL,UDP),(DEST-PORT,443)),REJECT-NO-DROP
 AND,((IP-CIDR,65.199.22.0/23,no-resolve),(PROTOCOL,UDP),(DEST-PORT,443)),REJECT-NO-DROP
-AND,((OR,((IP-ASN,714,no-resolve),(IP-ASN,6185,no-resolve))),(PROTOCOL,QUIC)),REJECT-DROP
+AND,((OR,((IP-ASN,714,no-resolve),(IP-ASN,6185,no-resolve))),(PROTOCOL,QUIC),(NOT,((DOMAIN,mask-api.icloud.com,extended-matching)))),REJECT-DROP
 DOMAIN-SUFFIX,weatherkit.apple.com,DIRECT
 DOMAIN-SUFFIX,__DOMAIN__,__DOMAIN_POLICY__
 DOMAIN,weather-analytics-events.apple.com,REJECT-DROP
@@ -37,6 +37,8 @@ DOMAIN,tether.edge.apple,REJECT-DROP
 # __AIR_QUALITY_SCALE_PROXY_END__
 # 🌤 WeatherKit.api.v2.weather.response
 ^https?:\\/\\/weatherkit\\.apple\\.com\\/api\\/v2\\/weather\\/ https://__HOST__/api/v2/weather/ header
+# 🌤 WeatherKit.api.v3.weather.response
+^https?:\\/\\/weatherkit\\.apple\\.com\\/api\\/v3\\/weather\\/ https://__HOST__/api/v3/weather/ header
 # 🌤 WeatherKit.api.v1.weatherAlerts.response
 ^https?:\\/\\/weatherkit\\.apple\\.com\\/api\\/v1\\/weatherAlerts\\?([^#]*&ids=[^&#]*-[0-9]{9}(?:&[^#]*)?)$ https://__HOST__/api/v1/weatherAlerts?$1 header
 

@@ -76,6 +76,7 @@ test("客户端配置只代理 QWeather 地区型 weatherAlerts，不接管坐�
         assert.doesNotMatch(content, /ids=\.\{6,\}/, `${filename} 不应接管 Apple 原生预警 UUID`);
         assert.doesNotMatch(content, /__AIR_QUALITY_SCALE_PROXY_/, `${filename} 不应泄露模板标记`);
         assert.match(content, /\/api\/v2\/weather\//, `${filename} 应保留天气代理规则`);
+        assert.match(content, /https:\/\/proxy\.example\/api\/v3\/weather\//, `${filename} 应代理 WK3 天气请求`);
     }
 });
 

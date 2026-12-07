@@ -16,10 +16,10 @@ const MAX_SCALAR_ALIGNMENT = 8;
  * @param {import("flatbuffers").Builder} builder
  * @param {import("flatbuffers").ByteBuffer} source
  */
-export default function seedFlatBufferRootOverlay(builder, source) {
+export default function seedFlatBufferRootOverlay(builder, source, { validateProductTables = true } = {}) {
     if (builder.offset() !== 0) throw new Error("FlatBuffer root overlay must seed an empty Builder");
 
-    const root = inspectOffsetTableRoot(source);
+    const root = inspectOffsetTableRoot(source, validateProductTables);
     const sourceBytes = source.bytes().subarray(root.sourceStart).slice();
     const sourceLength = sourceBytes.length;
 
@@ -68,7 +68,7 @@ export default function seedFlatBufferRootOverlay(builder, source) {
     };
 }
 
-function inspectOffsetTableRoot(source) {
+export function inspectOffsetTableRoot(source, validateProductTables = true) {
     const sourceStart = source.position();
     const sourceEnd = source.capacity();
     ensureRange(sourceStart, ROOT_OFFSET_SIZE, sourceStart, sourceEnd, "root offset");
@@ -91,14 +91,16 @@ function inspectOffsetTableRoot(source) {
         if (relativeOffset === 0) throw new Error(`FlatBuffer root slot ${slot} has a null table offset`);
 
         const tablePosition = fieldPosition + relativeOffset;
-        inspectTable(source, tablePosition, sourceStart, sourceEnd, `root slot ${slot} table`);
+        // WK3 validates selected products separately, so one unreadable table can remain opaque.
+        if (validateProductTables) inspectTable(source, tablePosition, sourceStart, sourceEnd, `root slot ${slot} table`);
+        else ensureRange(tablePosition, ROOT_OFFSET_SIZE, sourceStart, sourceEnd, `root slot ${slot} table`);
         presentSlots.push({ slot, tablePosition });
     }
 
     return { presentSlots, slotCount, sourceStart };
 }
 
-function inspectTable(source, tablePosition, sourceStart, sourceEnd, label) {
+export function inspectTable(source, tablePosition, sourceStart, sourceEnd, label) {
     ensureRange(tablePosition, ROOT_OFFSET_SIZE, sourceStart, sourceEnd, label);
     const vtablePosition = tablePosition - source.readInt32(tablePosition);
     ensureRange(vtablePosition, VTABLE_HEADER_SIZE, sourceStart, sourceEnd, `${label} vtable`);

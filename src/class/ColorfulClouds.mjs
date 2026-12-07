@@ -324,7 +324,8 @@ export default class ColorfulClouds {
                                 metadata: metadata,
                                 days: [],
                             };
-                            for (let i = 0; i < dailysteps; i++) {
+                            const availableDays = body?.result?.daily?.skycon?.length ?? 0;
+                            for (let i = 0; i < Math.min(dailysteps, availableDays); i++) {
                                 const timeStamp = (new Date(body?.result?.daily?.skycon?.[i]?.date).getTime() / 1000) | 0;
                                 forecastDaily.days.push({
                                     forecastStart: timeStamp,
@@ -364,7 +365,7 @@ export default class ColorfulClouds {
                                     daytimeForecast: {
                                         forecastStart: timeStamp + 8 * 3600, // 8 hours
                                         forecastEnd: timeStamp + 8 * 3600 + 12 * 3600, // 8 + 12 hours
-                                        cloudCover: body?.result?.daily?.cloudrate?.[i]?.avg,
+                                        cloudCover: Math.round(body?.result?.daily?.cloudrate?.[i]?.avg * 100),
                                         // cloudCoverHighAltPct: 0, // Not given
                                         // cloudCoverLowAltPct: 0, // Not given
                                         // cloudCoverMidAltPct: 0, // Not given
@@ -380,7 +381,7 @@ export default class ColorfulClouds {
                                         temperatureMin: body?.result?.daily?.temperature_08h_20h?.[i]?.min,
                                         // visibilityMax: body?.result?.daily?.visibility?.[i]?.max * 1000, // Not given
                                         // visibilityMin: body?.result?.daily?.visibility?.[i]?.min * 1000, // Not given
-                                        windDirection: body?.result?.daily?.wind_08h_20h?.[i]?.avg?.direction,
+                                        windDirection: Math.round(body?.result?.daily?.wind_08h_20h?.[i]?.avg?.direction),
                                         // windGustSpeedMax: 0, // Not given
                                         windSpeed: body?.result?.daily?.wind_08h_20h?.[i]?.avg?.speed,
                                         windSpeedMax: body?.result?.daily?.wind_08h_20h?.[i]?.max?.speed,
@@ -388,7 +389,7 @@ export default class ColorfulClouds {
                                     overnightForecast: {
                                         forecastStart: timeStamp + 20 * 3600, // 20 hours
                                         forecastEnd: timeStamp + 20 * 3600 + 12 * 3600, // 20 + 12 hours
-                                        cloudCover: body?.result?.daily?.cloudrate?.[i]?.avg,
+                                        cloudCover: Math.round(body?.result?.daily?.cloudrate?.[i]?.avg * 100),
                                         // cloudCoverHighAltPct: 0, // Not given
                                         // cloudCoverLowAltPct: 0, // Not given
                                         // cloudCoverMidAltPct: 0, // Not given
@@ -404,7 +405,7 @@ export default class ColorfulClouds {
                                         temperatureMin: body?.result?.daily?.temperature_20h_32h?.[i]?.min,
                                         // visibilityMax: body?.result?.daily?.visibility?.[i]?.max * 1000, // Not given
                                         // visibilityMin: body?.result?.daily?.visibility?.[i]?.min * 1000, // Not given
-                                        windDirection: body?.result?.daily?.wind_20h_32h?.[i]?.avg?.direction,
+                                        windDirection: Math.round(body?.result?.daily?.wind_20h_32h?.[i]?.avg?.direction),
                                         // windGustSpeedMax: 0, // Not given
                                         windSpeed: body?.result?.daily?.wind_20h_32h?.[i]?.avg?.speed,
                                         windSpeedMax: body?.result?.daily?.wind_20h_32h?.[i]?.max?.speed,
@@ -623,7 +624,7 @@ export default class ColorfulClouds {
             temperature: realtime.result.realtime.temperature,
             temperatureApparent: realtime.result.realtime.apparent_temperature,
             visibility: realtime.result.realtime.visibility * 1000,
-            windDirection: realtime.result.realtime.wind.direction,
+            windDirection: Math.round(realtime.result.realtime.wind.direction),
             windSpeed: realtime.result.realtime.wind.speed,
         };
     }
@@ -696,7 +697,7 @@ export default class ColorfulClouds {
         return {
             metadata: this.#Metadata(hourly.result.server_time, hourly.location),
             hours: Array.from({ length: hourly.result.hourly.skycon.length }, (_, i) => ({
-                cloudCover: hourly.result.hourly.cloudrate[i].value,
+                cloudCover: Math.round(hourly.result.hourly.cloudrate[i].value * 100),
                 // cloudCoverHighAltPct: 0, // Not given
                 // cloudCoverLowAltPct: 0, // Not given
                 // cloudCoverMidAltPct: 0, // Not given
@@ -718,7 +719,7 @@ export default class ColorfulClouds {
                 // temperatureDewPoint: 0, // Not given
                 // uvIndex: 0, // Not given
                 visibility: hourly.result.hourly.visibility[i].value * 1000,
-                windDirection: hourly.result.hourly.wind[i].direction,
+                windDirection: Math.round(hourly.result.hourly.wind[i].direction),
                 // windGust: 0, // Not given
                 windSpeed: hourly.result.hourly.wind[i].speed,
             })),

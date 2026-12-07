@@ -46,32 +46,16 @@
  */
 export default class HonoWorkerAdapter {
     /**
-     * 根据 worker 入口域名与回退路径重写目标路由 URL。
-     * Rewrite upstream target URL based on the worker host and fallback path.
+     * 将代理路径转发到固定的 WeatherKit 上游。
      * @param {URL} url 当前请求 URL / Current request URL.
-     * @param {string} restPath 回退路由路径 / Fallback route path.
+     * @param {string} restPath 通过 Hono 路由白名单校验的 API 路径。
      * @returns {URL} 重写后的 URL / Routed URL.
      */
     static routeRewrite(url, restPath = "") {
-        if (url.hostname.startsWith("weatherkit.")) {
-            url.hostname = "weatherkit.apple.com";
-            if (restPath) {
-                url.pathname = `/${restPath}`;
-            }
-        } else {
-            const [host, ...path] = `${restPath}`.split("/");
-            if (host) {
-                if (host.includes(".")) {
-                    url.protocol = "https:";
-                    url.hostname = host;
-                    url.port = "443";
-                    url.pathname = `/${path.join("/")}`;
-                } else {
-                    url.hostname = "weatherkit.apple.com";
-                    url.pathname = `/${restPath}`;
-                }
-            }
-        }
+        url.protocol = "https:";
+        url.hostname = "weatherkit.apple.com";
+        url.port = "";
+        if (restPath) url.pathname = `/${restPath}`;
         return url;
     }
 
@@ -158,7 +142,10 @@ export default class HonoWorkerAdapter {
             }
             if (value !== undefined) c.header(key, value.toString());
         }
-        c.status($response.status ?? $response.statusCode ?? 200);
-        return c.body($response.body ?? $response.bodyBytes ?? null);
+        const status = $response.status ?? $response.statusCode ?? 200;
+        c.status(status);
+        if (status === 204 || status === 205 || status === 304) return c.body(null);
+        const { body, bodyBytes } = $response;
+        return c.body(bodyBytes && (body == null || body === "") ? bodyBytes : body ?? null);
     }
 }

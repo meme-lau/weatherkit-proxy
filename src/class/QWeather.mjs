@@ -669,11 +669,12 @@ export default class QWeather {
                         temporarilyUnavailable: false,
                         sourceType: "STATION",
                     };
-                    const timezoneOffset = reportedTime.getTimezoneOffset();
+                    const timezoneOffset = body.updateTime?.match(/(?:[+-]\d{2}:\d{2}|Z)$/)?.[0] ?? "+08:00";
                     forecastDaily = {
                         metadata: metadata,
                         days: body?.daily?.map(daily => {
-                            const timeStamp = ((Date.parse(daily?.fxDate) / 1000) | 0) + timezoneOffset * 60; // 本地转 Unix 时间戳
+                            // 日预报按当地午夜与 Apple 对齐，托管服务器可以运行在 UTC。
+                            const timeStamp = this.#ConvertTimeStamp(daily?.fxDate, "00:00", timezoneOffset);
                             return {
                                 forecastStart: timeStamp,
                                 forecastEnd: timeStamp + 24 * 3600, // 24 hours
@@ -683,8 +684,8 @@ export default class QWeather {
                                 // humidityMin: daily?.humidity, // Not Accurate
                                 maxUvIndex: Number.parseInt(daily?.uvIndex, 10),
                                 moonPhase: Weather.ConvertMoonPhase(daily?.moonPhase),
-                                moonrise: this.#ConvertTimeStamp(daily?.fxDate, daily?.moonrise),
-                                moonset: this.#ConvertTimeStamp(daily?.fxDate, daily?.moonset),
+                                moonrise: this.#ConvertTimeStamp(daily?.fxDate, daily?.moonrise, timezoneOffset),
+                                moonset: this.#ConvertTimeStamp(daily?.fxDate, daily?.moonset, timezoneOffset),
                                 // QWeather does not provide WeatherKit's paired by-type totals.
                                 // Keep Apple's scalar/by-type amount pair atomic during the merge.
                                 // precipitationAmountByType: [], // Not given
@@ -693,11 +694,11 @@ export default class QWeather {
                                 // snowfallAmount: 0, // Not given
                                 // solarMidnight: 0, // Not given
                                 // solarNoon: 0, // Not given
-                                sunrise: this.#ConvertTimeStamp(daily?.fxDate, daily?.sunrise),
+                                sunrise: this.#ConvertTimeStamp(daily?.fxDate, daily?.sunrise, timezoneOffset),
                                 // sunriseAstronomical: 0, // Not given
                                 // sunriseCivil: 0, // Not given
                                 // sunriseNautical: 0, // Not given
-                                sunset: this.#ConvertTimeStamp(daily?.fxDate, daily?.sunset),
+                                sunset: this.#ConvertTimeStamp(daily?.fxDate, daily?.sunset, timezoneOffset),
                                 // sunsetAstronomical: 0, // Not given
                                 // sunsetCivil: 0, // Not given
                                 // sunsetNautical: 0, // Not given
@@ -1231,8 +1232,8 @@ export default class QWeather {
         );
     }
 
-    #ConvertTimeStamp(fxDate, time) {
-        const dateTime = `${fxDate}T${time}:00+08:00`;
+    #ConvertTimeStamp(fxDate, time, timezoneOffset) {
+        const dateTime = `${fxDate}T${time}:00${timezoneOffset}`;
         return (new Date(dateTime).getTime() / 1000) | 0;
     }
 }

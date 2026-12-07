@@ -40,13 +40,13 @@ function sumExpectedPrecipitation(items) {
 }
 
 function precipitationTypeForHour(hour, day) {
-    if (PRECIPITATION_TYPES.has(hour?.precipitationType)) return hour.precipitationType;
-
-    const hourlyConditionType = CONDITION_TO_PRECIPITATION_TYPE.get(hour?.conditionCode);
-    if (hourlyConditionType) return hourlyConditionType;
-
-    if (PRECIPITATION_TYPES.has(day?.precipitationType)) return day.precipitationType;
-    return CONDITION_TO_PRECIPITATION_TYPE.get(day?.conditionCode) ?? "RAIN";
+    for (const forecast of [hour, day]) {
+        const types = [forecast?.precipitationType].flat();
+        const conditions = [forecast?.conditionCode].flat();
+        const type = types.find(value => PRECIPITATION_TYPES.has(value)) ?? conditions.map(value => CONDITION_TO_PRECIPITATION_TYPE.get(value)).find(Boolean);
+        if (type) return type;
+    }
+    return "RAIN";
 }
 
 export default class Weather {
@@ -114,18 +114,19 @@ export default class Weather {
      * @param {array} hours - 小时预报
      * @returns {number} 被修复的日记录数
      */
-    static repairDailyPrecipitationTotals(days = [], hours = []) {
+    static repairDailyPrecipitationTotals(days = [], hours = [], version = "v2") {
         if (!Array.isArray(days) || !Array.isArray(hours) || !days.length || !hours.length) return 0;
 
         const DISPLAY_ZERO_THRESHOLD_MM = 0.5;
         let repaired = 0;
 
         for (const day of days) {
-            const originalAmount = finiteNonNegative(day?.precipitationAmount);
+            const version3 = version === "v3";
+            const existingByTypeTotal = sumExpectedPrecipitation(day?.precipitationAmountByType);
+            const originalAmount = version3 ? existingByTypeTotal : finiteNonNegative(day?.precipitationAmount);
             if (!day || originalAmount >= DISPLAY_ZERO_THRESHOLD_MM) continue;
 
             // 若 Apple 已给出可用的 by-type 明细，优先仅修复与其不一致的 scalar。
-            const existingByTypeTotal = sumExpectedPrecipitation(day.precipitationAmountByType);
             if (existingByTypeTotal >= DISPLAY_ZERO_THRESHOLD_MM) {
                 day.precipitationAmount = roundPrecipitation(existingByTypeTotal);
                 repaired++;
@@ -139,25 +140,27 @@ export default class Weather {
             const amountByType = new Map();
             for (const hour of hours) {
                 const hourStart = Number(hour?.forecastStart);
-                const amount = finiteNonNegative(hour?.precipitationAmount);
+                const amount = finiteNonNegative(hour?.precipitationAmount?.expected ?? hour?.precipitationAmount);
                 if (!Number.isFinite(hourStart) || hourStart < forecastStart || hourStart >= forecastEnd || amount <= 0) continue;
 
                 const precipitationType = precipitationTypeForHour(hour, day);
-                const totals = amountByType.get(precipitationType) ?? { expected: 0, expectedSnow: 0 };
+                const totals = amountByType.get(precipitationType) ?? { expected: 0, expectedSnow: 0, minimum: 0, maximum: 0 };
                 totals.expected += amount;
                 totals.expectedSnow += finiteNonNegative(hour?.snowfallAmount);
+                totals.minimum += finiteNonNegative(hour?.precipitationAmount?.minimum ?? amount);
+                totals.maximum += finiteNonNegative(hour?.precipitationAmount?.maximum ?? amount);
                 amountByType.set(precipitationType, totals);
             }
 
             const hourlyTotal = [...amountByType.values()].reduce((sum, item) => sum + item.expected, 0);
             if (hourlyTotal < DISPLAY_ZERO_THRESHOLD_MM) continue;
 
-            day.precipitationAmount = roundPrecipitation(hourlyTotal);
+            if (!version3) day.precipitationAmount = roundPrecipitation(hourlyTotal);
             day.precipitationAmountByType = [...amountByType.entries()].map(([precipitationType, totals]) => ({
                 expected: roundPrecipitation(totals.expected),
-                expectedSnow: roundPrecipitation(totals.expectedSnow),
-                maximumSnow: 0,
-                minimumSnow: 0,
+                ...(version3
+                    ? { minimum: roundPrecipitation(totals.minimum), maximum: roundPrecipitation(totals.maximum) }
+                    : { expectedSnow: roundPrecipitation(totals.expectedSnow), maximumSnow: 0, minimumSnow: 0 }),
                 precipitationType,
             }));
             day.precipitationType = amountByType.size === 1 ? amountByType.keys().next().value : "MIXED";

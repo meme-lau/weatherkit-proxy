@@ -29,11 +29,8 @@ const app = new Hono();
 // 路径白名单守卫：仅放行首页、配置下载与 WeatherKit API 代理路径，其余一律返回 404。
 // 与下方仅注册 app.get 的 catch-all 路由 /:rest{.*} 配合：白名单内路径继续走后续路由，其余在进入路由前即被拦截。
 const WEATHER_ALERTS_PATH = "/api/v1/weatherAlerts";
-const ALLOWED_PATH_PREFIXES = ["/conf/", "/p/", "/api/v1/availability/", "/api/v1/airQualityScale/", "/api/v2/weather/"];
-
 // /p/:configBase64/:rest 路由放行的 WeatherKit 上游子路径前缀（rest 形态，无前导斜杠）。
-// 仅允许这些前缀，避免 /p/ 后乱输入被原样转发给 Apple，或被 routeRewrite 当作自定义上游 host（SSRF）。
-const ALLOWED_REST_PREFIXES = ["api/v1/availability/", "api/v1/airQualityScale/", "api/v2/weather/"];
+const ALLOWED_REST_PREFIXES = ["api/v1/availability/", "api/v1/airQualityScale/", "api/v2/weather/", "api/v3/weather/"];
 
 // 校验 rest 是否为合法的 WeatherKit 上游子路径，供 /p/ 与裸主机 catch-all 路由共用。
 // /p/<单段> 等不合法形态会从 /p/ 路由滑落到 catch-all，此处一并拦截，避免转发给 Apple。
@@ -47,7 +44,7 @@ app.use("*", async (c, next) => {
         return c.text("Method Not Allowed", 405);
     }
     const { pathname } = new URL(c.req.url);
-    if (pathname === "/" || pathname === WEATHER_ALERTS_PATH || ALLOWED_PATH_PREFIXES.some(prefix => pathname.startsWith(prefix))) {
+    if (pathname === "/" || pathname.startsWith("/conf/") || pathname.startsWith("/p/") || isAllowedWeatherKitRest(pathname.slice(1))) {
         return next();
     }
     return c.text("Not Found", 404);
@@ -225,9 +222,10 @@ async function handleWeatherRequest(c, queryArguments = {}) {
         // 并发预取第三方数据，与 Apple API 调用同时进行
         const preFetched = {};
         const shouldReplace = Settings?.Weather?.Replace?.includes(parameters.country);
+        const shouldPrefetch = dataSet => parameters.dataSets.includes(dataSet) && Settings.DataSets.includes(dataSet);
 
         if (shouldReplace) {
-            if (parameters.dataSets?.includes("currentWeather")) {
+            if (shouldPrefetch("currentWeather")) {
                 switch (Settings?.Weather?.Provider) {
                     case "QWeather":
                         preFetched.currentWeather = enviroments.qWeather.WeatherNow().catch(() => undefined);
@@ -237,10 +235,12 @@ async function handleWeatherRequest(c, queryArguments = {}) {
                         break;
                 }
             }
-            if (parameters.dataSets?.includes("forecastNextHour")) {
+            if (shouldPrefetch("forecastNextHour")) {
                 switch (Settings?.NextHour?.Provider) {
                     case "QWeather":
                         preFetched.forecastNextHour = enviroments.qWeather.Minutely().catch(() => undefined);
+                        break;
+                    case "WeatherKit":
                         break;
                     case "ColorfulClouds":
                     default:
@@ -248,7 +248,7 @@ async function handleWeatherRequest(c, queryArguments = {}) {
                         break;
                 }
             }
-            if (parameters.dataSets?.includes("airQuality")) {
+            if (shouldPrefetch("airQuality")) {
                 // 污染物预取
                 switch (Settings?.AirQuality?.Current?.Pollutants?.Provider) {
                     case "QWeather":

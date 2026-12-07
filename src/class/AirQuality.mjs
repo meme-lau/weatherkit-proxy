@@ -14,8 +14,9 @@ export default class AirQuality {
         // 根据小数位数计算倍数
         const multiplier = 10 ** decimals;
 
-        // 向上取整
-        return Math.ceil(a * multiplier) / multiplier;
+        const scaled = a * multiplier;
+        // 避免浮点乘法把恰好落在边界的数误判为下一个等级。
+        return Math.ceil(scaled - Number.EPSILON * Math.max(1, Math.abs(scaled)) * 8) / multiplier;
     }
 
     /**
@@ -129,34 +130,19 @@ export default class AirQuality {
      * - 后续同类修复请统一收敛到本方法内，必要时可将本方法升级为 FixAirQuality。
      *
      * @param {any} airQuality - 空气质量数据对象
+     * @param {{appleProduct?: boolean}} options - Apple 原始产品可能把 mg/m³ 误标为 µg/m³。
      * @returns {any} 单位修复后的空气质量数据对象
      */
-    static FixPollutantsUnits(airQuality) {
-        Console.debug("☑️ FixPollutantsUnits");
-        switch (airQuality?.metadata?.providerName) {
-            case "和风天气":
-            case "QWeather": {
-                airQuality.pollutants = airQuality?.pollutants?.map(pollutant => {
-                    switch (pollutant.pollutantType) {
-                        case "CO": {
-                            const { mgm3, ugm3 } = AirQuality.Config.Units.WeatherKit;
-                            pollutant.amount = AirQuality.ConvertUnit(pollutant.amount, mgm3, ugm3);
-                            break;
-                        }
-                        default:
-                            break;
-                    }
-                    return pollutant;
-                });
-                break;
-            }
-            default: {
-                Console.info(`Provider ${airQuality?.metadata?.providerName} is no need to fix.`);
-                break;
-            }
-        }
-        Console.debug("✅ FixPollutantsUnits");
-        return airQuality;
+    static FixPollutantsUnits(airQuality, { appleProduct = false } = {}) {
+        if (!["和风天气", "QWeather"].includes(airQuality?.metadata?.providerName) || !Array.isArray(airQuality.pollutants)) return airQuality;
+        const { mgm3, ugm3 } = AirQuality.Config.Units.WeatherKit;
+        return {
+            ...airQuality,
+            pollutants: airQuality.pollutants.map(pollutant => {
+                if (pollutant?.pollutantType !== "CO" || (pollutant.units !== mgm3 && !(appleProduct && pollutant.units === ugm3))) return pollutant;
+                return { ...pollutant, amount: AirQuality.ConvertUnit(pollutant.amount, mgm3, ugm3), units: ugm3 };
+            }),
+        };
     }
 
     static #GetStpConversionFactors(airQuality) {

@@ -164,6 +164,10 @@ rules:
             no_resolve: true
     - protocol:
         match: QUIC
+    - not:
+        match:
+          domain:
+            match: mask-api.icloud.com
     policy: REJECT-DROP
 - domain_suffix:
     match: weatherkit.apple.com
@@ -191,6 +195,9 @@ url_rewrites:
 # __AIR_QUALITY_SCALE_PROXY_END__
 - match: ^https?://weatherkit.apple.com/api/v2/weather/
   location: https://__HOST__/api/v2/weather/
+  status_code: 307
+- match: ^https?:\\/\\/weatherkit\\.apple\\.com\\/api\\/v3\\/weather\\/
+  location: https://__HOST__/api/v3/weather/
   status_code: 307
 - match: ^https?://weatherkit.apple.com/api/v1/weatherAlerts\\?([^#]*&ids=[^&#]*-[0-9]{9}(?:&[^#]*)?)$
   location: https://__HOST__/api/v1/weatherAlerts?$1

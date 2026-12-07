@@ -6,6 +6,7 @@ import QWeather from "../class/QWeather.mjs";
 import Weather from "../class/Weather.mjs";
 import WeatherAlerts from "../class/WeatherAlerts.mjs";
 import WeatherKit2 from "../class/WeatherKit2.mjs";
+import WeatherKit3 from "../class/WeatherKit3.mjs";
 import buildSettings from "../function/buildSettings.mjs";
 import database from "../function/database.mjs";
 import mergeWeatherKitAvailability from "../function/mergeWeatherKitAvailability.mjs";
@@ -39,6 +40,10 @@ export async function Response($request, $response, context = {}) {
      * @type {{Settings: import('../types').Settings}}
      */
     const { Settings, Configs } = preSettings ? { Settings: preSettings, Configs: preConfigs } : buildSettings(database);
+
+    if (url.hostname === "weatherkit.apple.com" && url.pathname.startsWith("/api/v3/weather/")) {
+        return processWeatherKit3(url, $request, $response, FORMAT, { Settings, preFetched, preEnviroments, preParameters });
+    }
 
     // 创建空数据
     let body = {};
@@ -269,6 +274,126 @@ export async function Response($request, $response, context = {}) {
     return $response;
 }
 
+async function processWeatherKit3(url, request, response, format, { Settings, preFetched, preEnviroments, preParameters }) {
+    if ((response.status ?? response.statusCode) !== 200 || request.method === "HEAD") return response;
+    const binary = format === "application/vnd.apple.flatbuffer";
+    if (!binary && format !== "application/json" && format !== "text/json") return response;
+
+    const parameters = preParameters ?? parseWeatherKitURL(url);
+    const configured = Settings.DataSets ?? database.WeatherKit.Settings.DataSets;
+    const shouldReplace = Settings.Weather?.Replace?.includes(parameters.country);
+    const names = [...new Set(parameters.dataSets)].filter(name => {
+        if (!WeatherKit3.supports(name) || !configured.includes(name)) return false;
+        return name === "weatherAlerts" ? WeatherAlerts.CanUseProvider(Settings) : shouldReplace;
+    });
+    if (!names.length) return response;
+
+    try {
+        let source;
+        let products;
+        let failed = new Set();
+        if (binary) {
+            const bytes = response.bodyBytes ?? response.body;
+            if (!(bytes instanceof ArrayBuffer || bytes instanceof Uint8Array)) return response;
+            source = new flatbuffers.ByteBuffer(new Uint8Array(bytes));
+            ({ products, failed } = WeatherKit3.decodeProducts(source, names));
+        } else {
+            const jsonLimit = 4 * 1024 * 1024;
+            const raw = response.bodyBytes ?? response.body;
+            if ((raw?.byteLength ?? raw?.length ?? 0) > jsonLimit) return response;
+            const text = typeof raw === "string" ? raw : new TextDecoder("utf-8", { fatal: true }).decode(raw);
+            products = JSON.parse(text);
+            if (!products || typeof products !== "object" || Array.isArray(products)) return response;
+        }
+
+        const enviroments = {
+            ...(preEnviroments ?? {
+                colorfulClouds: new ColorfulClouds(parameters, Settings.API?.ColorfulClouds?.Token || "Y2FpeXVuX25vdGlmeQ=="),
+                qWeather: new QWeather(parameters, Settings.API?.QWeather?.Token, Settings.API?.QWeather?.Host),
+                country: parameters.country,
+            }),
+            weatherKit3: true,
+        };
+        const injectors = {
+            airQuality: product => InjectAirQuality(product, Settings, enviroments, preFetched),
+            currentWeather: product => InjectCurrentWeather(product, Settings, enviroments, preFetched.currentWeather),
+            forecastDaily: product => InjectForecastDaily(product, Settings, enviroments, preFetched.forecastDaily),
+            forecastHourly: product => InjectForecastHourly(product, Settings, enviroments, preFetched.forecastHourly),
+            forecastNextHour: product => InjectForecastNextHour(product, Settings, enviroments, preFetched.forecastNextHour),
+            weatherAlerts: product => InjectWeatherAlerts(product, Settings, enviroments, parameters, request.headers),
+        };
+        const changes = new Map();
+        await Promise.all(names.filter(name => !failed.has(name)).map(async name => {
+            try {
+                const original = products[name];
+                const result = await injectors[name](structuredClone(original));
+                if (result === undefined && original && name === "forecastNextHour") {
+                    changes.set(name, undefined);
+                    return;
+                }
+                if (!result?.metadata || result.metadata.temporarilyUnavailable || (!original && !result.metadata.providerName)) return;
+                if (JSON.stringify(original) === JSON.stringify(result)) return;
+                delete result.metadata.providerLogo;
+                changes.set(name, result);
+            } catch (error) {
+                Console.warn("WeatherKit3.inject", name, error.message);
+            }
+        }));
+
+        let overlay = binary && changes.size ? WeatherKit3.createOverlay(source) : undefined;
+        if (overlay) {
+            for (const [name, product] of changes) {
+                // Reconcile daily totals with the hourly product that will actually be sent.
+                if (name !== "forecastDaily" && !overlay.replace(name, product)) changes.delete(name);
+            }
+        }
+        const daily = changes.get("forecastDaily") ?? products.forecastDaily;
+        const hourly = changes.get("forecastHourly") ?? products.forecastHourly;
+        if (names.includes("forecastDaily") && names.includes("forecastHourly") && Weather.repairDailyPrecipitationTotals(daily?.days, hourly?.hours, binary ? "v3" : "v2") > 0) {
+            changes.set("forecastDaily", daily);
+        }
+        if (!changes.size) return response;
+
+        let body;
+        if (binary) {
+            overlay ??= WeatherKit3.createOverlay(source);
+            if (changes.has("forecastDaily")) overlay.replace("forecastDaily", changes.get("forecastDaily"));
+            body = overlay.finish();
+            if (!body) return response;
+        } else {
+            for (const [name, product] of changes) {
+                if (product === undefined) delete products[name];
+                else products[name] = product;
+            }
+            body = JSON.stringify(products);
+        }
+        const staleHeaders = new Set(["content-length", "content-encoding", "etag", "last-modified", "content-md5", "digest", "content-digest", "repr-digest", "cache-control"]);
+        const headers = Object.fromEntries(Object.entries(response.headers ?? {}).filter(([name]) => !staleHeaders.has(name.toLowerCase())));
+        return { ...response, headers: { ...headers, "cache-control": "no-store" }, body, bodyBytes: undefined };
+    } catch (error) {
+        Console.warn("WeatherKit3.response", error.message);
+        return response;
+    }
+}
+
+// Missing or non-finite provider fields must not overwrite usable Apple values.
+function prepareProviderProduct(product, enviroments) {
+    if (!enviroments.weatherKit3 || !product?.metadata) return product;
+    if (product.metadata.temporarilyUnavailable) return undefined;
+    return JSON.parse(JSON.stringify(product, (_key, value) => (value == null || (typeof value === "number" && !Number.isFinite(value)) ? undefined : value)));
+}
+
+function mergeWK3Forecast(original, provider, series) {
+    if (!provider?.metadata || !Array.isArray(provider[series])) return original;
+    const rows = provider[series].filter(row => Number.isFinite(row?.forecastStart) && row.forecastStart > 0);
+    if (!rows.length) return original;
+    const metadata = { ...original?.metadata, ...provider.metadata, temporarilyUnavailable: false };
+    if (!original?.[series]?.length) return { ...original, metadata, [series]: rows };
+    const timestamps = new Set(rows.map(row => row.forecastStart));
+    if (!original[series].some(row => timestamps.has(row.forecastStart))) return original;
+    return { ...original, metadata, [series]: Weather.mergeForecast(original[series], rows) };
+}
+
 /**
  * 注入当前天气数据
  * @param {any} currentWeather - 当前天气数据对象
@@ -303,6 +428,7 @@ async function InjectCurrentWeather(currentWeather, Settings, enviroments, preFe
             }
         }
     }
+    newCurrentWeather = prepareProviderProduct(newCurrentWeather, enviroments);
     if (newCurrentWeather?.metadata) {
         newCurrentWeather.metadata = { ...currentWeather?.metadata, ...newCurrentWeather.metadata };
         currentWeather = { ...currentWeather, ...newCurrentWeather };
@@ -348,7 +474,9 @@ async function InjectForecastDaily(forecastDaily, Settings, enviroments, preFetc
             }
         }
     }
-    if (newForecastDaily?.metadata) {
+    newForecastDaily = prepareProviderProduct(newForecastDaily, enviroments);
+    if (enviroments.weatherKit3) return mergeWK3Forecast(forecastDaily, newForecastDaily, "days");
+    if (forecastDaily && newForecastDaily?.metadata) {
         forecastDaily.metadata = { ...forecastDaily?.metadata, ...newForecastDaily.metadata };
         Weather.mergeForecast(forecastDaily?.days, newForecastDaily?.days);
     }
@@ -393,7 +521,9 @@ async function InjectForecastHourly(forecastHourly, Settings, enviroments, preFe
             }
         }
     }
-    if (newForecastHourly?.metadata) {
+    newForecastHourly = prepareProviderProduct(newForecastHourly, enviroments);
+    if (enviroments.weatherKit3) return mergeWK3Forecast(forecastHourly, newForecastHourly, "hours");
+    if (forecastHourly && newForecastHourly?.metadata) {
         forecastHourly.metadata = { ...forecastHourly?.metadata, ...newForecastHourly.metadata };
         forecastHourly.hours = Weather.mergeForecast(forecastHourly?.hours, newForecastHourly?.hours);
     }
@@ -442,6 +572,7 @@ async function InjectForecastNextHour(forecastNextHour, Settings, enviroments, p
             }
         }
     }
+    newForecastNextHour = prepareProviderProduct(newForecastNextHour, enviroments);
     if (newForecastNextHour?.metadata) {
         // 只有存在「轻度及以上」降水（perceivedPrecipitationIntensity > 0.1，对应 Minute() 的
         // DRIZZLE/FLURRIES 及以上）时，Apple 的分钟级降水强度图才会绘出可见曲线。彩云常返回
@@ -501,7 +632,7 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
  */
 async function InjectAirQuality(airQuality, Settings, enviroments, preFetched = {}) {
     // Step1. 修复污染物单位，并将 Apple 内置 AQ scale 归一为稳定的无版本标识
-    airQuality = AirQuality.FixPollutantsUnits(airQuality);
+    airQuality = AirQuality.FixPollutantsUnits(airQuality, { appleProduct: true });
     airQuality = AirQuality.NormalizeScaleIdentifier(airQuality);
 
     // Step2. 判断原始污染物是否为空，并在需要时注入污染物数据

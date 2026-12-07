@@ -44,6 +44,7 @@ test("ColorfulClouds keeps WeatherKit daily amount pairs while replacing support
 test("QWeather keeps WeatherKit daily amount pairs instead of reusing one daily total", async () => {
     const forecast = await new QWeather(parameters, "token").Daily(10);
     const providerDay = forecast.days[0];
+    assert.equal(providerDay.forecastStart, Date.parse("2026-07-16T00:00:00+08:00") / 1000);
 
     assertProviderDoesNotSupplyUnpairedAmounts(providerDay);
     const appleDay = mergeIntoAppleDay(providerDay);
