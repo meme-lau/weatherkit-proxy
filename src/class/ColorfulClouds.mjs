@@ -621,7 +621,7 @@ export default class ColorfulClouds {
 
         Console.debug("✅ CurrentWeather");
         return {
-            metadata: this.#Metadata(realtime.result.server_time, realtime.location),
+            metadata: this.#Metadata(realtime.server_time, realtime.location),
             cloudCover: Math.round(realtime.result.realtime.cloudrate * 100),
             ...Weather.ConvertWeatherCodeField(realtime.result.realtime.skycon),
             humidity: Math.round(realtime.result.realtime.humidity * 100),

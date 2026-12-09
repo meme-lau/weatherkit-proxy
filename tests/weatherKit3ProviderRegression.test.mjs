@@ -32,6 +32,48 @@ async function request(version, dataset, settings = {}) {
 }
 
 for (const version of ["v2", "v3"]) {
+    test(`${version} current weather preserves Caiyun response time separately from read time`, async t => {
+        t.mock.method(Date, "now", () => now * 1000);
+        const source = encode(version, {
+            currentWeather: {
+                metadata: { providerName: "Apple" },
+                precipitationAmountNext1hByType: [],
+                precipitationAmountNext6hByType: [],
+                precipitationAmountNext24hByType: [],
+                precipitationAmountPrevious1hByType: [],
+                precipitationAmountPrevious6hByType: [],
+                precipitationAmountPrevious24hByType: [],
+            },
+        });
+        t.mock.method(globalThis, "fetch", async url => {
+            if (new URL(url).hostname === "weatherkit.apple.com") return new Response(source, { headers: { "content-type": contentType } });
+            return Response.json({
+                status: "ok",
+                server_time: 1_799_999_400,
+                location: [22.54, 114.06],
+                result: {
+                    realtime: {
+                        status: "ok",
+                        skycon: "CLOUDY",
+                        cloudrate: 0.9,
+                        humidity: 0.7,
+                        precipitation: { local: { intensity: 0 } },
+                        pressure: 101000,
+                        temperature: 10.67,
+                        apparent_temperature: 9.1,
+                        visibility: 10,
+                        wind: { direction: 180, speed: 5 },
+                    },
+                },
+            });
+        });
+        const result = await request(version, "currentWeather");
+        assert.equal(result.metadata.reportedTime, 1_799_999_400);
+        assert.equal(result.metadata.readTime, 1_800_000_000);
+        assert.equal(result.metadata.expireTime, 1_800_003_600);
+        assert.ok(Math.abs(result.temperature - 10.67) < 0.00001);
+    });
+
     for (const provider of ["ColorfulClouds", "QWeather"]) {
         for (const invalid of ["missing", "empty", "negative", "null", "bad-time", ...(provider === "QWeather" ? ["boolean", "bad-update"] : [])]) {
             test(`${version} keeps Apple rain when ${provider} minutes are ${invalid}`, async t => {
