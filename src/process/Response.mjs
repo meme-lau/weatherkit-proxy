@@ -11,6 +11,7 @@ import buildSettings from "../function/buildSettings.mjs";
 import database from "../function/database.mjs";
 import mergeWeatherKitAvailability from "../function/mergeWeatherKitAvailability.mjs";
 import parseWeatherKitURL from "../function/parseWeatherKitURL.mjs";
+import createWeatherAlertsTrace from "../function/weatherAlertsTrace.mjs";
 import { Console, fetch } from "../utils/index.mjs";
 /***************** Processing *****************/
 export async function Response($request, $response, context = {}) {
@@ -40,9 +41,12 @@ export async function Response($request, $response, context = {}) {
      * @type {{Settings: import('../types').Settings}}
      */
     const { Settings, Configs } = preSettings ? { Settings: preSettings, Configs: preConfigs } : buildSettings(database);
+    const traceWeatherAlerts = createWeatherAlertsTrace($request, $response);
 
     if (url.hostname === "weatherkit.apple.com" && url.pathname.startsWith("/api/v3/weather/")) {
-        return processWeatherKit3(url, $request, $response, FORMAT, { Settings, preFetched, preEnviroments, preParameters });
+        const result = await processWeatherKit3(url, $request, $response, FORMAT, { Settings, preFetched, preEnviroments, preParameters });
+        traceWeatherAlerts?.(result);
+        return result;
     }
 
     // 创建空数据
@@ -271,6 +275,7 @@ export async function Response($request, $response, context = {}) {
             break;
         }
     }
+    traceWeatherAlerts?.($response);
     return $response;
 }
 
