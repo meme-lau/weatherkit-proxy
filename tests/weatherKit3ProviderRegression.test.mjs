@@ -184,44 +184,61 @@ for (const version of ["v2", "v3"]) {
         });
     }
 
-    for (const failed of [false, true]) {
-        test(`${version} ${failed ? "keeps Apple rain when Caiyun fails" : "removes Apple rain when Caiyun reports no visible rain"}`, async t => {
-            const source = encode(version, {
-                forecastNextHour: {
-                    metadata: { providerName: "Apple", reportedTime: now },
-                    forecastStart: now,
-                    forecastEnd: now + 3600,
-                    condition: [],
-                    summary: [],
-                    minutes: [{ startTime: now, precipitationIntensity: 2, perceivedPrecipitationIntensity: 0.5 }],
-                },
-            });
-            t.mock.method(globalThis, "fetch", async url => {
-                if (new URL(url).hostname === "weatherkit.apple.com") return new Response(source, { headers: { "content-type": contentType } });
-                return Response.json(
-                    failed
-                        ? { status: "failed" }
-                        : {
-                              status: "ok",
-                              server_time: now,
-                              location: [22.54, 114.06],
-                              result: {
-                                  minutely: {
-                                      status: "ok",
-                                      description: "附近有雨",
-                                      probability: [0.5, 0.5, 0.5, 0.5],
-                                      precipitation_2h: Array(120).fill(0.09),
+    for (const provider of ["ColorfulClouds", "QWeather"]) {
+        for (const scenario of ["failed", "clear", "trace"]) {
+            test(`${version} ${provider} ${scenario === "failed" ? "failure keeps Apple rain" : `retains ${scenario} minute data`}`, async t => {
+                t.mock.method(Date, "now", () => now * 1000);
+                const source = encode(version, {
+                    forecastNextHour: {
+                        metadata: { providerName: "Apple", reportedTime: now },
+                        forecastStart: now,
+                        forecastEnd: now + 3600,
+                        condition: [],
+                        summary: [],
+                        minutes: [{ startTime: now, precipitationIntensity: 2, perceivedPrecipitationIntensity: 0.5 }],
+                    },
+                });
+                t.mock.method(globalThis, "fetch", async url => {
+                    if (new URL(url).hostname === "weatherkit.apple.com") return new Response(source, { headers: { "content-type": contentType } });
+                    if (scenario === "failed") return Response.json({ status: "failed", code: "500" });
+                    const intensity = scenario === "clear" ? 0 : 0.09;
+                    return Response.json(
+                        provider === "ColorfulClouds"
+                            ? {
+                                  status: "ok",
+                                  server_time: now,
+                                  location: [22.54, 114.06],
+                                  result: {
+                                      minutely: {
+                                          status: "ok",
+                                          description: scenario === "clear" ? "未来两小时无雨" : "附近有雨",
+                                          probability: [0.5, 0.5, 0.5, 0.5],
+                                          precipitation_2h: Array(120).fill(intensity),
+                                      },
                                   },
-                              },
-                          },
-                );
+                              }
+                            : { code: "200", updateTime: new Date(now * 1000).toISOString(), summary: scenario === "clear" ? "未来两小时无雨" : "附近有雨", minutely: Array.from({ length: 24 }, (_, index) => ({ fxTime: new Date((now + index * 300) * 1000).toISOString(), precip: String(intensity / 12) })) },
+                    );
+                });
+                const result = await request(version, "forecastNextHour", { NextHour: { Provider: provider } });
+                if (scenario === "failed") {
+                    assert.equal(result.metadata.providerName, "Apple");
+                    assert.equal(result.minutes[0].precipitationIntensity, 2);
+                } else {
+                    assert.ok(result, "valid clear or trace data must remain in the encoded response");
+                    assert.equal(result.metadata.providerName, provider === "ColorfulClouds" ? "彩云天气" : "和风天气");
+                    assert.equal(result.metadata.readTime, now);
+                    assert.equal(result.metadata.expireTime, now + 600);
+                    assert.equal(result.minutes.length, 85);
+                    assert.ok(Math.abs(result.minutes[0].precipitationIntensity - (scenario === "clear" ? 0 : 0.09)) < 0.000001);
+                    if (scenario === "clear") assert.equal(result.condition[0].forecastToken, "CLEAR");
+                    if (version === "v3") {
+                        assert.equal(result.condition.at(-1)?.endTime, undefined);
+                        assert.equal(result.summary.at(-1)?.endTime, undefined);
+                    }
+                }
             });
-            const result = await request(version, "forecastNextHour", { NextHour: { Provider: "ColorfulClouds" } });
-            if (failed) {
-                assert.equal(result.metadata.providerName, "Apple");
-                assert.equal(result.minutes[0].precipitationIntensity, 2);
-            } else assert.equal(result, undefined);
-        });
+        }
     }
 
     test(`${version} partial regional cancellation preserves the active Apple alert`, async t => {

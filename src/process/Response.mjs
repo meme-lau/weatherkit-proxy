@@ -581,28 +581,18 @@ async function InjectForecastNextHour(forecastNextHour, Settings, enviroments, p
     }
     newForecastNextHour = prepareProviderProduct(newForecastNextHour, enviroments);
     if (newForecastNextHour?.metadata) {
-        // 只有存在「轻度及以上」降水（perceivedPrecipitationIntensity > 0.1，对应 Minute() 的
-        // DRIZZLE/FLURRIES 及以上）时，Apple 的分钟级降水强度图才会绘出可见曲线。彩云常返回
-        // 「未来2小时有降水」但强度仅属可能/微量（perceived ≤ 0.1，分类为 POSSIBLE_DRIZZLE 等），
-        // 此时条件非 CLEAR 却会渲染成空白网格卡片，故改为按「是否有可见降水」判定：无可见降水
-        // 即清空该模块以隐藏空白卡片（同时覆盖全程 CLEAR 的旧情形）。
-        const hasVisiblePrecipitation = (newForecastNextHour?.minutes ?? []).some(minute => minute?.perceivedPrecipitationIntensity > 0.1);
-        const isClear = !hasVisiblePrecipitation || newForecastNextHour?.condition?.[0]?.forecastToken === "CLEAR";
-        if (isClear) {
-            Console.info("InjectForecastNextHour", "未来一小时无明显降水，跳过注入并清除该模块（隐藏空白卡片）");
-            forecastNextHour = undefined;
-        } else {
-            if (enviroments.weatherKit3) {
-                // Shared providers use WK2's zero sentinel for an open-ended period.
-                // WK3 endTime is nullable: explicit zero means the Unix epoch, not
-                // "no end". Normalize only provider segments, preserving Apple data.
-                for (const segment of [...(newForecastNextHour.condition ?? []), ...(newForecastNextHour.summary ?? [])]) {
-                    if (segment?.endTime === 0) delete segment.endTime;
-                }
+        // Match WeatherKit-WK3: retain valid clear/trace forecasts and let the
+        // client choose their presentation instead of deleting the product.
+        if (enviroments.weatherKit3) {
+            // Shared providers use WK2's zero sentinel for an open-ended period.
+            // WK3 endTime is nullable: explicit zero means the Unix epoch, not
+            // "no end". Normalize only provider segments, preserving Apple data.
+            for (const segment of [...(newForecastNextHour.condition ?? []), ...(newForecastNextHour.summary ?? [])]) {
+                if (segment?.endTime === 0) delete segment.endTime;
             }
-            newForecastNextHour.metadata = { ...forecastNextHour?.metadata, ...newForecastNextHour.metadata };
-            forecastNextHour = { ...forecastNextHour, ...newForecastNextHour };
         }
+        newForecastNextHour.metadata = { ...forecastNextHour?.metadata, ...newForecastNextHour.metadata };
+        forecastNextHour = { ...forecastNextHour, ...newForecastNextHour };
     }
     Console.debug("✅ InjectForecastNextHour");
     return forecastNextHour;

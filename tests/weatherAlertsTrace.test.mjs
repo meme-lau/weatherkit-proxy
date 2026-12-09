@@ -28,7 +28,7 @@ function captureTrace(t) {
     return entries;
 }
 
-test("background rain replacement traces and preserves unrequested Apple alerts", async t => {
+test("background clear forecast remains encoded while unrequested Apple alert validity is preserved", async t => {
     const entries = captureTrace(t);
     const bytes = encode({
         weatherAlerts: alertProduct,
@@ -37,16 +37,33 @@ test("background rain replacement traces and preserves unrequested Apple alerts"
     const response = await processResponse(
         { url: "https://weatherkit.apple.com/api/v3/weather/zh-Hans/22.5/114?country=CN&dataSets=forecastNextHour", headers: { "User-Agent": "WeatherKit_weatherd_iOS_Version 27.3 (Build 24C65)", Authorization: "PRIVATE_AUTH" } },
         { status: 200, headers: { "content-type": "application/vnd.apple.flatbuffer" }, bodyBytes: bytes },
-        { preSettings: { DataSets: ["forecastNextHour"], Weather: { Replace: ["CN"] }, NextHour: { Provider: "ColorfulClouds" } }, preFetched: { forecastNextHour: Promise.resolve({ metadata: { providerName: "Caiyun" }, minutes: [], condition: [], summary: [] }) } },
+        {
+            preSettings: { DataSets: ["forecastNextHour"], Weather: { Replace: ["CN"] }, NextHour: { Provider: "ColorfulClouds" } },
+            preFetched: {
+                forecastNextHour: Promise.resolve({
+                    metadata: { providerName: "Caiyun", expireTime: 1800000600, readTime: 1800000000 },
+                    forecastStart: 1800000000,
+                    forecastEnd: 1800000060,
+                    minutes: [{ startTime: 1800000000, precipitationIntensity: 0, perceivedPrecipitationIntensity: 0 }],
+                    condition: [{ forecastToken: "CLEAR", startTime: 1800000000, endTime: 0 }],
+                    summary: [],
+                }),
+            },
+        },
     );
     const products = WeatherKit3.decodeProducts(new ByteBuffer(new Uint8Array(response.body)), ["weatherAlerts", "forecastNextHour"]).products;
-    assert.equal(products.forecastNextHour, undefined);
+    assert.ok(products.forecastNextHour, "background CLEAR data must remain encoded");
+    assert.equal(products.forecastNextHour.metadata.providerName, "Caiyun");
+    assert.equal(products.forecastNextHour.minutes[0].precipitationIntensity, 0);
+    assert.equal(products.forecastNextHour.condition[0].endTime, undefined);
     assert.equal(products.weatherAlerts.alerts.length, 1);
     assert.equal(entries.length, 1);
     assert.equal(entries[0].client, "weatherd_iOS");
     assert.equal(entries[0].requested, false);
     assert.equal(entries[0].forecastNextHour.input.metadata.expireTime, 1800000600);
-    assert.equal(entries[0].forecastNextHour.output.state, "missing");
+    assert.equal(entries[0].forecastNextHour.output.state, "present");
+    assert.equal(entries[0].forecastNextHour.output.metadata.expireTime, 1800000600);
+    assert.equal(entries[0].forecastNextHour.output.minutes, 1);
     for (const state of [entries[0].input, entries[0].output]) {
         assert.equal(state.state, "present");
         assert.equal(state.count, 1);
