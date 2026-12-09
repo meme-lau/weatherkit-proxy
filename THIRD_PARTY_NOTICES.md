@@ -18,6 +18,21 @@ The upstream portions and this project's modifications are distributed under the
 
 The monochrome logo in [`assets/weatherkit-proxy.svg`](./assets/weatherkit-proxy.svg) is an original project asset. It is not an Apple logo, WeatherKit icon, or modification of an Apple-owned graphic.
 
+## patrickyanxxxxx/WeatherKit-WK3
+
+The strict weather-alert matching, event-locator design and air-quality numeric
+protections were adapted from [WeatherKit-WK3](https://github.com/patrickyanxxxxx/WeatherKit-WK3)
+at commit [`24c3f93`](https://github.com/patrickyanxxxxx/WeatherKit-WK3/commit/24c3f9311f051a9df9465238ee85b4a5f2c4f9c2),
+by Patrick Yan and its upstream contributors, under the Apache License 2.0.
+The reference credits Horatio's [NSRingo/WeatherKit PR #107](https://github.com/NSRingo/WeatherKit/pull/107)
+(`831852f`) for required-input protections and air-quality algorithm corrections;
+that attribution is retained here.
+
+These portions were modified for this repository's v2/v3 codecs, server-side
+proxy routes, established Apple-field preservation and compatibility with
+existing client rewrite rules. A copy of the license is included in
+[`LICENSE`](./LICENSE).
+
 ## Apple
 
 Apple, WeatherKit, iOS, macOS and related names are trademarks of Apple Inc.

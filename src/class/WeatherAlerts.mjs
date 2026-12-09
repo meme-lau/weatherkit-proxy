@@ -5,6 +5,7 @@
  * WeatherKit keeps Apple's original alert data untouched.
  */
 import isWeatherAlertCancellationText from "../function/isWeatherAlertCancellationText.mjs";
+import matchWeatherAlerts from "../function/matchWeatherAlerts.mjs";
 
 export default class WeatherAlerts {
     /** Resolve weather-alert enrichment to an explicitly supported provider. */
@@ -55,18 +56,10 @@ export default class WeatherAlerts {
     static mergeAlerts(target = [], source = []) {
         if (!Array.isArray(target) || !Array.isArray(source) || !target.length || !source.length) return target;
 
-        WeatherAlerts.#DeduplicateAlertsInPlace(target);
-        const sourceAlerts = WeatherAlerts.#DeduplicateAlerts(source);
-        const usedSourceIndexes = new Set();
-        for (let targetIndex = 0; targetIndex < target.length; targetIndex++) {
-            const targetAlert = target[targetIndex];
-            const sourceIndex = WeatherAlerts.#FindSourceAlert(targetAlert, sourceAlerts, usedSourceIndexes, targetIndex);
-            if (!targetAlert || sourceIndex < 0 || !sourceAlerts[sourceIndex]) continue;
-            usedSourceIndexes.add(sourceIndex);
-            WeatherAlerts.#FillAlert(targetAlert, sourceAlerts[sourceIndex]);
+        const { matches } = matchWeatherAlerts(target, source);
+        for (let index = 0; index < target.length; index++) {
+            if (matches[index]) WeatherAlerts.#FillAlert(target[index], matches[index]);
         }
-        WeatherAlerts.#DeduplicateAlertsInPlace(target);
-        WeatherAlerts.#SortAlerts(target);
         return target;
     }
 
@@ -145,13 +138,8 @@ export default class WeatherAlerts {
         WeatherAlerts.#FillEnum(target, "phenomenon", source.eventName || source.phenomenon);
         WeatherAlerts.#FillText(target, "token", source.token);
         const cancelled = WeatherAlerts.#IsCancelled(source);
-        if (cancelled) {
-            target.responses = ["ALLCLEAR"];
-            target.urgency = "PAST";
-        } else {
-            WeatherAlerts.#FillResponses(target, source);
-            WeatherAlerts.#FillFlatBufferEnum(target, "urgency", source.urgency);
-        }
+        WeatherAlerts.#FillResponses(target, cancelled ? { ...source, responses: ["allClear"] } : source);
+        WeatherAlerts.#FillFlatBufferEnum(target, "urgency", cancelled ? "past" : source.urgency);
         WeatherAlerts.#FillFlatBufferEnum(target, "severity", source.severity, ["UNKNOWN"]);
         WeatherAlerts.#FillFlatBufferEnum(target, "certainty", source.certainty);
         WeatherAlerts.#FillFlatBufferEnum(target, "importance", source.importance || WeatherAlerts.#ImportanceFromSeverity(source.severity));
@@ -201,51 +189,6 @@ export default class WeatherAlerts {
         if (Array.isArray(target?.responses) && target.responses.length) return;
         const responses = WeatherAlerts.#BuildFlatBufferResponses(source.guidelines, source.responses);
         if (responses.length) target.responses = responses;
-    }
-
-    static #FindSourceAlert(target, source, usedIndexes, targetIndex) {
-        let bestIndex = -1;
-        let bestScore = 0;
-        for (let index = 0; index < source.length; index++) {
-            if (usedIndexes.has(index)) continue;
-            const score = WeatherAlerts.#ScoreAlert(target, source[index]);
-            if (score > bestScore) {
-                bestScore = score;
-                bestIndex = index;
-            }
-        }
-        if (bestScore >= 30) return bestIndex;
-        if (targetIndex < source.length && !usedIndexes.has(targetIndex)) return targetIndex;
-        return -1;
-    }
-
-    static #ScoreAlert(target, source) {
-        let score = 0;
-        const targetAreaId = WeatherAlerts.#NormalizeMatchText(target?.areaId);
-        const sourceAreaId = WeatherAlerts.#NormalizeMatchText(source?.areaId);
-        const targetAreaName = WeatherAlerts.#NormalizeMatchText(target?.areaName);
-        const sourceAreaName = WeatherAlerts.#NormalizeMatchText(source?.areaName);
-        const targetToken = WeatherAlerts.#NormalizeMatchText(target?.token);
-        const sourceToken = WeatherAlerts.#NormalizeMatchText(source?.token);
-        const targetDescription = WeatherAlerts.#NormalizeMatchText(target?.description);
-        const sourceDescription = WeatherAlerts.#NormalizeMatchText(source?.description);
-        const sourceEventName = WeatherAlerts.#NormalizeMatchText(source?.eventName);
-        const sourceMessage = WeatherAlerts.#NormalizeMatchText(source?.message);
-        const targetPhenomenon = WeatherAlerts.#NormalizeMatchText(target?.phenomenon);
-        const sourcePhenomenon = WeatherAlerts.#NormalizeMatchText(source?.phenomenon);
-        const targetSeverity = WeatherAlerts.#NormalizeMatchText(target?.severity);
-        const sourceSeverity = WeatherAlerts.#NormalizeMatchText(source?.severity);
-
-        if (targetAreaId && sourceAreaId && targetAreaId === sourceAreaId) score += 60;
-        if (targetAreaName && sourceAreaName && targetAreaName === sourceAreaName) score += 40;
-        if (targetToken && sourceToken && targetToken === sourceToken) score += 50;
-        if (targetDescription && sourceEventName && targetDescription === sourceEventName) score += 50;
-        if (targetDescription && sourcePhenomenon && targetDescription === sourcePhenomenon) score += 50;
-        if (targetDescription && sourceDescription && sourceDescription.includes(targetDescription)) score += 40;
-        if (targetDescription && sourceMessage && sourceMessage.includes(targetDescription)) score += 30;
-        if (targetPhenomenon && sourcePhenomenon && (targetPhenomenon === sourcePhenomenon || sourcePhenomenon.includes(targetPhenomenon))) score += 30;
-        if (targetSeverity && sourceSeverity && targetSeverity === sourceSeverity && targetSeverity !== "unknown") score += 10;
-        return score;
     }
 
     static #NormalizeMatchText(value) {
@@ -304,12 +247,6 @@ export default class WeatherAlerts {
             const type = WeatherAlerts.#AlertTypeKey(alert);
             return !type || selectedByType.get(type)?.index === index;
         });
-    }
-
-    static #DeduplicateAlertsInPlace(alerts) {
-        const deduplicated = WeatherAlerts.#DeduplicateAlerts(alerts);
-        if (deduplicated.length !== alerts.length) alerts.splice(0, alerts.length, ...deduplicated);
-        return alerts;
     }
 
     static #AlertTypeKey(alert) {

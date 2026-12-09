@@ -33,7 +33,7 @@ async function request(version, dataset, settings = {}) {
 }
 
 for (const version of ["v2", "v3"]) {
-    test(`${version} current weather preserves Caiyun response time separately from read time`, async t => {
+    test(`${version} current weather preserves source time with five-minute freshness`, async t => {
         t.mock.method(Date, "now", () => now * 1000);
         const source = encode(version, {
             currentWeather: {
@@ -71,7 +71,7 @@ for (const version of ["v2", "v3"]) {
         const result = await request(version, "currentWeather");
         assert.equal(result.metadata.reportedTime, 1_799_999_400);
         assert.equal(result.metadata.readTime, 1_800_000_000);
-        assert.equal(result.metadata.expireTime, 1_800_003_600);
+        assert.equal(result.metadata.expireTime, 1_800_000_300);
         assert.ok(Math.abs(result.temperature - 10.67) < 0.00001);
     });
 
@@ -230,7 +230,7 @@ for (const version of ["v2", "v3"]) {
             weatherAlerts: {
                 metadata: { providerName: "QWeather", language: "zh-CN", expireTime: now + 600 },
                 detailsUrl,
-                alerts: [{ id: "00000000-0000-4000-8000-000000000001", description: "雷电黄色预警", urgency: "EXPECTED", responses: ["MONITOR"], issuedTime: now, expireTime: now + 86400 }],
+                alerts: [{ id: "00000000-0000-4000-8000-000000000001", description: "雷电黄色预警", severity: "MODERATE", urgency: "EXPECTED", responses: ["MONITOR"], issuedTime: 1796781900, expireTime: now + 86400 }],
             },
         });
         const html = readFileSync(new URL("./fixtures/qweather-partial-cancellation.html", import.meta.url), "utf8");
@@ -256,7 +256,7 @@ for (const version of ["v2", "v3"]) {
                 weatherAlerts: {
                     metadata: { providerName: "QWeather", language: "zh-CN" },
                     detailsUrl,
-                    alerts: [{ id: "00000000-0000-4000-8000-000000000001", description: "极端天气", token: "1003", severity: "UNKNOWN", importance: version === "v3" ? (cancelled ? "HIGH" : "UNKNOWN") : "HIGHER", responses: [], issuedTime: now }],
+                    alerts: [{ id: "00000000-0000-4000-8000-000000000001", description: "极端天气", token: "1003", severity: "SEVERE", importance: version === "v3" ? (cancelled ? "HIGH" : "UNKNOWN") : "HIGHER", responses: [], issuedTime: now }],
                 },
             });
             t.mock.method(globalThis, "fetch", async url => {
@@ -335,6 +335,6 @@ test("QWeather air quality can backfill WK3 at a fractional wall-clock second", 
     const result = WeatherKit3.decodeProducts(new ByteBuffer(bytes), ["airQuality"]).products.airQuality;
     assert.equal(result.metadata.readTime, now);
     assert.equal(result.metadata.reportedTime, now);
-    assert.equal(result.metadata.expireTime, now + 3600);
+    assert.equal(result.metadata.expireTime, now + 300);
     assert.equal(result.index, 46);
 });

@@ -411,7 +411,7 @@ export default class QWeather {
                     currentWeather = {
                         metadata: {
                             attributionUrl: body?.fxLink,
-                            expireTime: timeStamp + 60 * 60,
+                            expireTime: timeStamp + Weather.ExpirationInterval,
                             language: "zh-CN", // `${this.language}-${this.country}`,
                             latitude: this.latitude,
                             longitude: this.longitude,
@@ -594,7 +594,7 @@ export default class QWeather {
                     forecastHourly = {
                         metadata: {
                             attributionUrl: body?.fxLink,
-                            expireTime: timeStamp + 60 * 60,
+                            expireTime: timeStamp + Weather.ExpirationInterval,
                             language: "zh-CN", // `${this.language}-${this.country}`, // body?.lang,
                             latitude: this.latitude,
                             longitude: this.longitude,
@@ -672,7 +672,7 @@ export default class QWeather {
                     const reportedTime = new Date(body?.updateTime);
                     const metadata = {
                         attributionUrl: body?.fxLink,
-                        expireTime: timeStamp + 60 * 60,
+                        expireTime: timeStamp + Weather.ExpirationInterval,
                         language: "zh-CN", // `${this.language}-${this.country}`, // body?.lang,
                         latitude: this.latitude,
                         longitude: this.longitude,
@@ -846,7 +846,7 @@ export default class QWeather {
 
             reportedTime: timeStamp,
             latitude: this.latitude,
-            expireTime: timeStamp + 60 * 60,
+            expireTime: timeStamp + Weather.ExpirationInterval,
             attributionUrl,
             temporarilyUnavailable,
             readTime: timeStamp,

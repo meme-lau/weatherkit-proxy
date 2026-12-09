@@ -50,6 +50,8 @@ function precipitationTypeForHour(hour, day) {
 }
 
 export default class Weather {
+    // Standard provider weather/AQ freshness; minute forecasts use their own interval.
+    static ExpirationInterval = 5 * 60;
     static Name = "Weather";
     static Version = "0.3.0";
     static Author = "Virgil Clyne & 001";

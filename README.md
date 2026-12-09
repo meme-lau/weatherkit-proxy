@@ -2,6 +2,8 @@
 
 这是一个对 [NSRingo/WeatherKit](https://github.com/NSRingo/WeatherKit) 进行重构与改造的项目，使其支持自主独立部署在 **Cloudflare Workers**、**Cloudflare Pages** 与 **Vercel**。项目移除了客户端本地 JS 重写逻辑，并提供独立部署与代理配置的动态下载。
 
+代理替换的普通天气和空气质量数据有效期为 **5 分钟**，分钟降水为 **10 分钟**；预警保留 Apple 原事件及其有效期，匹配成功后摘要和原生详情沿用同一个事件 ID。数据有效期不等于 iOS 定时刷新承诺，也不会使手机已经保存的旧缓存立即失效。
+
 本项目包含对 NSRingo/WeatherKit 中 Apache-2.0 许可的源码及发布构建产物进行适配和修改的部分；其中 `wk2.js` 的上游来源为 v3.1.0 发布产物。具体来源与许可证信息请参阅 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。本项目为独立第三方项目，与 Apple Inc. 不存在官方关联、认可或赞助关系。
 
 > 本项目不提供 Apple 服务、账号、授权凭证或数据访问权限。使用者应仅处理其依法且依约有权访问的数据，并自行遵守适用法律、相关服务条款及第三方数据源的使用要求。

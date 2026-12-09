@@ -4,8 +4,21 @@ import { decodeConfigPayload, encodeConfigPayload } from "../src/function/config
 import database from "../src/function/database.mjs";
 import { renderIndex } from "../src/function/indexPage.mjs";
 import app from "../src/Hono.js";
+import { buildNativeAlertDetailsURL } from "../src/function/nativeAlertDetails.mjs";
 
 const CONFIG_FILES = ["weatherkit-proxy.sgmodule", "weatherkit-proxy.srmodule", "weatherkit-proxy.plugin", "weatherkit-proxy.stoverride", "weatherkit-proxy.yaml", "weatherkit-proxy.snippet"];
+
+test("native event locators remain routable through all existing client configurations", async () => {
+    const page = new URL(buildNativeAlertDetailsURL({ identifier: "test-101010100", alerts: [{ id: "00000000-0000-4000-8000-000000000001", description: "暴雨橙色预警", severity: "SEVERE", issuedTime: 1796781900 }] }));
+    const apiURL = `https://weatherkit.apple.com/api/v1/weatherAlerts?${page.searchParams}`;
+    for (const filename of CONFIG_FILES) {
+        const content = await downloadConfig(`/conf/${filename}`);
+        const line = content.split("\n").find(value => value.includes("weatherAlerts\\?") && value.includes("ids="));
+        const start = line.indexOf("^https");
+        const pattern = new RegExp(line.slice(start, line.indexOf("$", start) + 1));
+        assert.equal(pattern.test(apiURL), true, filename);
+    }
+});
 
 function encodeConfig(config) {
     return Buffer.from(JSON.stringify(config)).toString("base64url");

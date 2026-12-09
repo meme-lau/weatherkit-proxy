@@ -153,10 +153,16 @@ test("QWeather 网页沿用紧急程度、最新同类、解除状态与严重�
     );
     assert.deepEqual(built.at(-1).responses, ["allClear"]);
 
-    const summaries = ["大风", "暴雨", "雷电", "台风"].map(description => ({
+    const summaries = [
+        ["大风", "EXTREME", "09:00"],
+        ["暴雨", "SEVERE", "10:00"],
+        ["雷电", "MODERATE", "11:00"],
+        ["台风", "MINOR", "13:00"],
+    ].map(([description, severity, time]) => ({
         description,
         responses: [],
-        severity: "UNKNOWN",
+        severity,
+        issuedTime: Date.parse(`2026-08-14T${time}:00+08:00`) / 1000,
         urgency: "UNKNOWN",
     }));
     WeatherAlerts.mergeAlerts(summaries, extracted.alerts);
@@ -181,12 +187,16 @@ test("部分地区解除且其他地区仍生效时，网页与详情不标记�
 });
 
 test("部分解除正文不会在预警合并阶段覆盖 Apple 的有效状态", () => {
-    const targets = [{ description: "雷电黄色预警", urgency: "EXPECTED", responses: ["MONITOR"] }];
-    WeatherAlerts.mergeAlerts(targets, [{
-        description: "雷电黄色预警",
-        message: "解除合作区雷电预警信号，万山区雷电黄色预警信号仍在生效。",
-        urgency: "future",
-    }]);
+    const targets = [{ description: "雷电黄色预警", severity: "MODERATE", issuedTime: 1796781900, urgency: "EXPECTED", responses: ["MONITOR"] }];
+    WeatherAlerts.mergeAlerts(targets, [
+        {
+            description: "雷电黄色预警",
+            message: "解除合作区雷电预警信号，万山区雷电黄色预警信号仍在生效。",
+            severity: "moderate",
+            issuedTime: "2026-12-09T02:05:00Z",
+            urgency: "future",
+        },
+    ]);
     assert.equal(targets[0].urgency, "EXPECTED");
     assert.deepEqual(targets[0].responses, ["MONITOR"]);
 });
@@ -446,7 +456,8 @@ test("预警摘要只补缺失字段，并使用本仓库固定 schema 的枚举
         description: "高温",
         phenomenon: "Other",
         responses: [],
-        severity: "UNKNOWN",
+        severity: "SEVERE",
+        issuedTime: 1800000000,
         certainty: "UNKNOWN",
         importance: "UNKNOWN",
         significance: "UNKNOWN",
@@ -462,6 +473,7 @@ test("预警摘要只补缺失字段，并使用本仓库固定 schema 的枚举
                 phenomenon: "Met",
                 guidelines: ["做好应急准备。", "危险解除后恢复正常。"],
                 severity: "severe",
+                issuedTime: "2027-01-15T08:00:00Z",
                 certainty: "likely",
                 importance: "high",
                 significance: "warning",
@@ -481,8 +493,8 @@ test("预警摘要只补缺失字段，并使用本仓库固定 schema 的枚举
     assert.equal(target.urgency, "EXPECTED");
     assert.equal(target.source, "国家预警信息发布中心", "已有 Apple 来源不得被覆盖");
 
-    const unsupported = { significance: "UNKNOWN" };
-    WeatherAlerts.mergeAlerts([unsupported], [{ significance: "watch" }]);
+    const unsupported = { description: "高温", severity: "SEVERE", issuedTime: 1800000000, significance: "UNKNOWN" };
+    WeatherAlerts.mergeAlerts([unsupported], [{ eventName: "高温", severity: "severe", issuedTime: "2027-01-15T08:00:00Z", significance: "watch" }]);
     assert.equal(unsupported.significance, "UNKNOWN", "固定 schema 不支持的枚举不得伪装成有效值");
 
     const established = { description: "Apple 已有的具体雷暴预警" };
@@ -499,24 +511,28 @@ test("预警摘要只补缺失字段，并使用本仓库固定 schema 的枚举
 });
 
 test("预警摘要识别英文颜色词与繁体预警用语中的同一事件", () => {
-    const english = { description: "Typhoon Warning" };
+    const english = { description: "Typhoon Warning", severity: "MINOR", issuedTime: 1800000000 };
     WeatherAlerts.mergeAlerts(
         [english],
         [
             {
                 description: "Nanjing Meteorological Observatory issues a blue typhoon warning",
+                severity: "minor",
+                issuedTime: "2027-01-15T08:00:00Z",
                 phenomenon: "Met",
             },
         ],
     );
     assert.equal(english.description, "Blue Typhoon Warning");
 
-    const traditionalChinese = { description: "雷雨大風" };
+    const traditionalChinese = { description: "雷雨大風", severity: "MINOR", issuedTime: 1800000000 };
     WeatherAlerts.mergeAlerts(
         [traditionalChinese],
         [
             {
                 description: "臺北市氣象台更新雷雨大風藍色預警",
+                severity: "minor",
+                issuedTime: "2027-01-15T08:00:00Z",
                 phenomenon: "Met",
             },
         ],
@@ -533,6 +549,7 @@ test("v2 weatherAlerts 默认从 Apple 的 QWeather 页面链接补全并改写�
                 areaId: "",
                 areaName: "",
                 description: "雷暴",
+                issuedTime: Date.parse("2026-07-31T03:00:00Z") / 1000,
                 phenomenon: "Other",
                 source: "QWeather",
                 token: "",
@@ -573,7 +590,8 @@ test("v2 weatherAlerts 默认从 Apple 的 QWeather 页面链接补全并改写�
         assert.equal(requested.url, sourceUrl);
         assert.equal(requested.headers.get("User-Agent"), "WeatherKit/Test");
         assert.notDeepEqual(new Uint8Array(response.body), originalBytes);
-        assert.equal(decoded.detailsUrl, "https://weatherkit.apple.com/alertDetails/index.html?ids=jianye-101190110&lang=zh-CN&party=qweather");
+        assert.match(new URL(decoded.detailsUrl).searchParams.get("ids"), /^wk3_/);
+        assert.equal(decoded.alerts[0].detailsUrl, decoded.detailsUrl);
         assert.equal(decoded.metadata.attributionUrl, sourceUrl);
         assert.equal(decoded.alerts.length, 1, "网页源不得新增 Apple 未给出的预警");
         assert.equal(decoded.alerts[0].areaId, "101190110");
@@ -646,9 +664,9 @@ test("v2 weatherAlerts 显式关闭补全时不请求第三方并保留原始字
     assert.deepEqual(new Uint8Array(response.body), originalBytes);
 });
 
-test("v2 weatherAlerts 在非天气替换国家也会补全，并保留单条 Apple 链接与来源", async () => {
+test("v2 weatherAlerts 在非天气替换国家也会补全，关联原生详情并保留来源", async () => {
     const sourceUrl = "https://www.qweather.com/en/severe-weather/london-123456789.html?from=AppleWeatherService";
-    const originalBytes = createWeatherAlertRoot("QWeather", undefined, { detailsUrl: sourceUrl });
+    const originalBytes = createWeatherAlertRoot("QWeather", [{ issuedTime: 1_785_664_080 }], { detailsUrl: sourceUrl });
     const response = await Response(
         {
             url: "https://weatherkit.apple.com/api/v2/weather/zh-Hans-US/32.115/118.814?country=US&dataSets=weatherAlerts",
@@ -677,7 +695,7 @@ test("v2 weatherAlerts 在非天气替换国家也会补全，并保留单条 Ap
     const alerts = decoded.weatherAlerts;
 
     assert.notDeepEqual(new Uint8Array(response.body), originalBytes);
-    assert.equal(alerts.detailsUrl, "https://weatherkit.apple.com/alertDetails/index.html?ids=london-123456789&lang=zh-CN&party=qweather");
+    assert.match(new URL(alerts.detailsUrl).searchParams.get("ids"), /^wk3_/);
     assert.equal(alerts.metadata.attributionUrl, sourceUrl);
     assert.equal(alerts.alerts.length, 1, "不得新增第三方预警");
     assert.equal(alerts.alerts[0].areaId, "320100");
@@ -686,11 +704,11 @@ test("v2 weatherAlerts 在非天气替换国家也会补全，并保留单条 Ap
     assert.equal(alerts.alerts[0].eventOnsetTime, 1_785_664_080);
     assert.equal(alerts.alerts[0].phenomenon, "高温", "v2 摘要应保留具体预警类型，不能写成通用 CAP 分类 Met");
     assert.deepEqual(alerts.alerts[0].responses, ["MONITOR"]);
-    assert.equal(alerts.alerts[0].detailsUrl, "https://apple.example/alert/1");
+    assert.equal(alerts.alerts[0].detailsUrl, alerts.detailsUrl);
     assert.equal(alerts.alerts[0].source, "QWeather");
 });
 
-test("v2 weatherAlerts 将同类型通用摘要替换为最新具体预警", async () => {
+test("v2 weatherAlerts 保留不同原始事件，仅补全可验证身份的通用摘要", async () => {
     const olderTime = Math.trunc(new Date("2026-08-10T10:00+08:00").getTime() / 1000);
     const latestTime = Math.trunc(new Date("2026-08-10T12:00+08:00").getTime() / 1000);
     const originalBytes = createWeatherAlertRoot("National Early Warning Center", [
@@ -754,11 +772,17 @@ test("v2 weatherAlerts 将同类型通用摘要替换为最新具体预警", asy
     const decoded = WeatherKit2.decode(new ByteBuffer(new Uint8Array(response.body)), ["weatherAlerts"]);
     const alerts = decoded.weatherAlerts.alerts;
 
-    assert.equal(alerts.length, 1);
-    assert.equal(alerts[0].description, "地质灾害气象风险黄色预警");
-    assert.equal(alerts[0].issuedTime, latestTime);
-    assert.equal(alerts[0].severity, "MODERATE");
-    assert.equal(alerts[0].urgency, "FUTURE");
+    assert.equal(alerts.length, 2);
+    assert.deepEqual(
+        alerts.map(alert => alert.id),
+        ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"],
+    );
+    assert.equal(alerts[0].description, "地质灾害气象风险橙色预警");
+    assert.equal(alerts[0].issuedTime, olderTime);
+    assert.equal(alerts[0].severity, "SEVERE");
+    assert.equal(alerts[1].description, "极端天气");
+    assert.equal(alerts[1].issuedTime, latestTime);
+    assert.equal(alerts[1].severity, "UNKNOWN");
 });
 
 test("v2 weatherAlerts 对非 QWeather 页面保持字节级透传", async () => {

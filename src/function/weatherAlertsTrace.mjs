@@ -11,7 +11,7 @@ function time(value) {
     if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.+Z-]{8,24}$/.test(value)) return value;
 }
 
-function summarize(response, version) {
+function summarize(response, version, name = "weatherAlerts") {
     try {
         if ((response.status ?? response.statusCode) !== 200) return { state: "notDecoded" };
         const format = Object.entries(response.headers ?? {})
@@ -24,26 +24,29 @@ function summarize(response, version) {
             if (!(raw instanceof Uint8Array || raw instanceof ArrayBuffer)) return { state: "decodeFailed" };
             const buffer = new ByteBuffer(raw instanceof Uint8Array ? raw : new Uint8Array(raw));
             if (version === "v3") {
-                const decoded = WeatherKit3.decodeProducts(buffer, ["weatherAlerts"]);
-                if (decoded.failed.has("weatherAlerts")) return { state: "decodeFailed" };
-                product = decoded.products.weatherAlerts;
-            } else product = WeatherKit2.decode(buffer, ["weatherAlerts"]).weatherAlerts;
+                const decoded = WeatherKit3.decodeProducts(buffer, [name]);
+                if (decoded.failed.has(name)) return { state: "decodeFailed" };
+                product = decoded.products[name];
+            } else product = WeatherKit2.decode(buffer, [name])[name];
         } else if (format === "application/json" || format === "text/json") {
             if ((raw?.byteLength ?? raw?.length ?? 0) > 4 * 1024 * 1024) return { state: "notDecoded" };
-            product = JSON.parse(typeof raw === "string" ? raw : new TextDecoder("utf-8", { fatal: true }).decode(raw)).weatherAlerts;
+            product = JSON.parse(typeof raw === "string" ? raw : new TextDecoder("utf-8", { fatal: true }).decode(raw))[name];
         } else return { state: "notDecoded" };
         if (!product || typeof product !== "object") return { state: "missing" };
         const alerts = Array.isArray(product.alerts) ? product.alerts : [];
         const metadata = product.metadata ?? {};
+        const freshness = {
+            expireTime: time(metadata.expireTime),
+            readTime: time(metadata.readTime),
+            reportedTime: time(metadata.reportedTime),
+            temporarilyUnavailable: typeof metadata.temporarilyUnavailable === "boolean" ? metadata.temporarilyUnavailable : undefined,
+        };
+        if (name === "currentWeather") return { state: "present", metadata: freshness };
+        if (name === "forecastNextHour") return { state: "present", metadata: freshness, minutes: Array.isArray(product.minutes) ? product.minutes.length : 0, forecastStart: time(product.forecastStart), forecastEnd: time(product.forecastEnd) };
         return {
             state: "present",
             count: alerts.length,
-            metadata: {
-                expireTime: time(metadata.expireTime),
-                readTime: time(metadata.readTime),
-                reportedTime: time(metadata.reportedTime),
-                temporarilyUnavailable: typeof metadata.temporarilyUnavailable === "boolean" ? metadata.temporarilyUnavailable : undefined,
-            },
+            metadata: freshness,
             alerts: alerts.slice(0, 16).map(alert => ({
                 urgency: urgencyValues.has(String(alert.urgency).toUpperCase()) ? alert.urgency : undefined,
                 responses: (Array.isArray(alert.responses) ? alert.responses : []).filter(value => responseValues.has(String(value).toUpperCase())),
@@ -66,6 +69,8 @@ export default function createWeatherAlertsTrace(request, response) {
     const userAgent = Object.entries(request.headers ?? {}).find(([key]) => key.toLowerCase() === "user-agent")?.[1] ?? "";
     const client = String(userAgent).match(/WeatherKit_(WeatherWidget|Weather|weatherd|destinationd)_(iOS|macOS)(?:_|\b)/);
     const input = summarize(response, version);
+    const currentWeather = summarize(response, version, "currentWeather");
+    const forecastNextHour = summarize(response, version, "forecastNextHour");
     return output => {
         try {
             Console.info("WeatherAlerts.trace", {
@@ -75,6 +80,8 @@ export default function createWeatherAlertsTrace(request, response) {
                 status: output.status ?? output.statusCode,
                 input,
                 output: summarize(output, version),
+                currentWeather: { input: currentWeather, output: summarize(output, version, "currentWeather") },
+                forecastNextHour: { input: forecastNextHour, output: summarize(output, version, "forecastNextHour") },
             });
         } catch {
             // Diagnostics must never change a weather response.

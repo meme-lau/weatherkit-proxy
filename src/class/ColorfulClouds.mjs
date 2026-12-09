@@ -316,7 +316,7 @@ export default class ColorfulClouds {
                             const timeStamp = (Date.now() / 1000) | 0;
                             const metadata = {
                                 attributionUrl: "https://www.caiyunapp.com/h5",
-                                expireTime: timeStamp + 60 * 60,
+                                expireTime: timeStamp + Weather.ExpirationInterval,
                                 language: "zh-CN", // `${this.language}-${this.country}`,
                                 latitude: body?.location?.[0],
                                 longitude: body?.location?.[1],
@@ -448,7 +448,7 @@ export default class ColorfulClouds {
             providerName: "彩云天气",
             reportedTime: reportedTime ?? timeStamp,
             latitude,
-            expireTime: timeStamp + 60 * 60,
+            expireTime: timeStamp + Weather.ExpirationInterval,
             attributionUrl: "https://www.caiyunapp.com/h5",
             temporarilyUnavailable,
             readTime: timeStamp,

@@ -10,6 +10,8 @@ import WeatherKit3 from "../class/WeatherKit3.mjs";
 import buildSettings from "../function/buildSettings.mjs";
 import database from "../function/database.mjs";
 import mergeWeatherKitAvailability from "../function/mergeWeatherKitAvailability.mjs";
+import matchWeatherAlerts from "../function/matchWeatherAlerts.mjs";
+import { buildNativeAlertDetailsURL } from "../function/nativeAlertDetails.mjs";
 import parseWeatherKitURL from "../function/parseWeatherKitURL.mjs";
 import createWeatherAlertsTrace from "../function/weatherAlertsTrace.mjs";
 import { Console, fetch } from "../utils/index.mjs";
@@ -620,6 +622,12 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
     if (!WeatherAlerts.CanUseProvider(Settings, providerName)) return weatherAlerts;
     const sourceAlerts = await enviroments.qWeather.WeatherAlertWeb(weatherAlerts.detailsUrl, requestHeaders, weatherAlerts.metadata.language || parameters.language);
     if (!Array.isArray(sourceAlerts?.alerts) || !sourceAlerts.alerts.length) return weatherAlerts;
+    const identity = matchWeatherAlerts(weatherAlerts.alerts, sourceAlerts.alerts);
+    const reasons = Object.fromEntries([...new Set(identity.reasons)].map(reason => [reason, identity.reasons.filter(value => value === reason).length]));
+    if (!identity.matched) {
+        Console.info("WeatherAlerts.enrich", { total: weatherAlerts.alerts.length, matched: 0, detailsConverted: false, reasons });
+        return weatherAlerts;
+    }
 
     const candidate = {
         ...weatherAlerts,
@@ -631,7 +639,21 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
     };
     WeatherAlerts.mergeAlerts(candidate.alerts, sourceAlerts.alerts);
     if (sourceAlerts.attributionUrl) candidate.metadata.attributionUrl = sourceAlerts.attributionUrl;
-    if (sourceAlerts.detailsUrl) candidate.detailsUrl = sourceAlerts.detailsUrl;
+    let detailsConverted = false;
+    if (identity.matched === candidate.alerts.length) {
+        const identifier = QWeather.ParseWeatherAlertPageURL(weatherAlerts.detailsUrl);
+        if (identifier) {
+            try {
+                const detailsUrl = buildNativeAlertDetailsURL({ identifier, language: weatherAlerts.metadata.language || parameters.language || "zh-CN", timezone: parameters.timezone, alerts: candidate.alerts });
+                candidate.detailsUrl = detailsUrl;
+                for (const alert of candidate.alerts) alert.detailsUrl = detailsUrl;
+                detailsConverted = true;
+            } catch {
+                // A locator requires every original identity; retain original URLs otherwise.
+            }
+        }
+    }
+    Console.info("WeatherAlerts.enrich", { total: candidate.alerts.length, matched: identity.matched, detailsConverted, reasons });
     return candidate;
 }
 

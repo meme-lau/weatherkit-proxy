@@ -8,6 +8,7 @@ import { decodeConfigPayload } from "./function/configPayload.mjs";
 import configs, { renderClientConfig } from "./function/configs/index.mjs";
 import database from "./function/database.mjs";
 import { renderIndex } from "./function/indexPage.mjs";
+import { isNativeAlertDetailsID, resolveNativeAlertDetails } from "./function/nativeAlertDetails.mjs";
 import parseWeatherKitURL from "./function/parseWeatherKitURL.mjs";
 import { Response } from "./process/Response.mjs";
 import { fetch, merge, requestContext, set } from "./utils/index.mjs";
@@ -148,7 +149,8 @@ async function buildWeatherAlertsDetails(url, Settings, requestHeaders = {}) {
     const identifier = url.searchParams.get("ids");
     const pageIdentifier = QWeather.IsWeatherAlertPageIdentifier(identifier);
     const coordinates = WeatherAlerts.ParseCoordinateIdentifier(identifier);
-    if (!pageIdentifier && !coordinates) return null;
+    const nativeIdentifier = isNativeAlertDetailsID(identifier);
+    if (!pageIdentifier && !coordinates && !nativeIdentifier) return null;
 
     // Coordinate identifiers were generated only by the removed API alert
     // providers. Keep legacy requests away from Apple, which accepts UUIDs.
@@ -157,6 +159,13 @@ async function buildWeatherAlertsDetails(url, Settings, requestHeaders = {}) {
 
     const language = url.searchParams.get("lang")?.trim() || "zh-CN";
     const parameters = { country: url.searchParams.get("country")?.trim().toUpperCase() || "CN", language, version: "v1" };
+    if (nativeIdentifier) {
+        try {
+            return await resolveNativeAlertDetails(identifier, language, async (region, locale) => new QWeather({ ...parameters, language: locale }).WeatherAlertWeb(QWeather.BuildWeatherAlertPageURL(region, locale)?.toString(), requestHeaders));
+        } catch {
+            return [];
+        }
+    }
 
     const sourceUrl = QWeather.BuildWeatherAlertPageURL(identifier, language)?.toString();
     const provider = new QWeather(parameters);

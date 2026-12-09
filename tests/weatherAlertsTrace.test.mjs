@@ -32,7 +32,7 @@ test("background rain replacement traces and preserves unrequested Apple alerts"
     const entries = captureTrace(t);
     const bytes = encode({
         weatherAlerts: alertProduct,
-        forecastNextHour: { metadata: {}, minutes: [{ startTime: 1800000000, precipitationIntensity: 3 }], condition: [], summary: [] },
+        forecastNextHour: { metadata: { expireTime: 1800000600 }, minutes: [{ startTime: 1800000000, precipitationIntensity: 3 }], condition: [], summary: [] },
     });
     const response = await processResponse(
         { url: "https://weatherkit.apple.com/api/v3/weather/zh-Hans/22.5/114?country=CN&dataSets=forecastNextHour", headers: { "User-Agent": "WeatherKit_weatherd_iOS_Version 27.3 (Build 24C65)", Authorization: "PRIVATE_AUTH" } },
@@ -45,6 +45,8 @@ test("background rain replacement traces and preserves unrequested Apple alerts"
     assert.equal(entries.length, 1);
     assert.equal(entries[0].client, "weatherd_iOS");
     assert.equal(entries[0].requested, false);
+    assert.equal(entries[0].forecastNextHour.input.metadata.expireTime, 1800000600);
+    assert.equal(entries[0].forecastNextHour.output.state, "missing");
     for (const state of [entries[0].input, entries[0].output]) {
         assert.equal(state.state, "present");
         assert.equal(state.count, 1);
@@ -95,16 +97,16 @@ test("malformed Apple responses trace decode failure while passing through uncha
 
 test("trace compares original Apple state with the encoded enriched response", async t => {
     const entries = captureTrace(t);
-    const product = { ...alertProduct, detailsUrl: "https://www.qweather.com/severe-weather/xiangzhou-101280704.html?from=AppleWeatherService" };
+    const product = { ...alertProduct, alerts: alertProduct.alerts.map(alert => ({ ...alert, severity: "MODERATE", issuedTime: 1800000000, urgency: "UNKNOWN", responses: [] })), detailsUrl: "https://www.qweather.com/severe-weather/xiangzhou-101280704.html?from=AppleWeatherService" };
     const response = await processResponse(
         { url: "https://weatherkit.apple.com/api/v3/weather/zh-Hans/22.5/114?dataSets=weatherAlerts" },
         { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ weatherAlerts: product }) },
-        { preSettings: { DataSets: ["weatherAlerts"], WeatherAlerts: { Provider: "QWeatherWeb" } }, enviroments: { qWeather: { WeatherAlertWeb: async () => ({ alerts: [{ description: "PRIVATE_ALERT_TEXT", cancelled: true }] }) } } },
+        { preSettings: { DataSets: ["weatherAlerts"], WeatherAlerts: { Provider: "QWeatherWeb" } }, enviroments: { qWeather: { WeatherAlertWeb: async () => ({ alerts: [{ description: "PRIVATE_ALERT_TEXT", severity: "moderate", issuedTime: "2027-01-15T08:00:00Z", urgency: "expected", responses: ["monitor"] }] }) } } },
     );
-    assert.equal(JSON.parse(response.body).weatherAlerts.alerts[0].urgency, "PAST");
-    assert.equal(entries[0].input.alerts[0].urgency, "EXPECTED");
-    assert.equal(entries[0].output.alerts[0].urgency, "PAST");
-    assert.deepEqual(entries[0].output.alerts[0].responses, ["ALLCLEAR"]);
+    assert.equal(JSON.parse(response.body).weatherAlerts.alerts[0].urgency, "EXPECTED");
+    assert.equal(entries[0].input.alerts[0].urgency, "UNKNOWN");
+    assert.equal(entries[0].output.alerts[0].urgency, "EXPECTED");
+    assert.deepEqual(entries[0].output.alerts[0].responses, ["MONITOR"]);
 });
 
 test("v2 alert diagnostics leave passthrough bytes intact", async t => {
@@ -117,4 +119,17 @@ test("v2 alert diagnostics leave passthrough bytes intact", async t => {
     assert.equal(entries[0].version, "v2");
     assert.equal(entries[0].input.count, 1);
     assert.equal(entries[0].output.count, 1);
+});
+
+test("diagnostics compare Apple and replacement current-weather freshness", async t => {
+    const entries = captureTrace(t);
+    const response = await processResponse(
+        { url: "https://weatherkit.apple.com/api/v3/weather/zh-Hans/22.5/114?country=CN&dataSets=currentWeather" },
+        { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ currentWeather: { metadata: { expireTime: 1800000900, readTime: 1800000000 }, temperature: 23 } }) },
+        { preSettings: { DataSets: ["currentWeather"], Weather: { Provider: "ColorfulClouds", Replace: ["CN"] } }, preFetched: { currentWeather: Promise.resolve({ metadata: { providerName: "Caiyun", expireTime: 1800000300, readTime: 1800000000 }, temperature: 24 }) } },
+    );
+    assert.equal(JSON.parse(response.body).currentWeather.metadata.expireTime, 1800000300);
+    assert.equal(entries[0].currentWeather.input.metadata.expireTime, 1800000900);
+    assert.equal(entries[0].currentWeather.output.metadata.expireTime, 1800000300);
+    assert.equal(entries[0].currentWeather.output.metadata.readTime, 1800000000);
 });

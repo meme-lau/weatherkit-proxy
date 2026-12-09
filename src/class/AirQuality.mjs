@@ -164,13 +164,12 @@ export default class AirQuality {
         const forcePrimaryPollutant = options?.forcePrimaryPollutant ?? Settings?.AirQuality?.Current?.Index?.ForceCNPrimaryPollutants;
         const allowOverRange = options?.allowOverRange ?? Settings?.AirQuality?.Calculate?.AllowOverRange;
 
+        if (algorithm === "None") return airQuality;
+        const scale = AirQuality.Config.Scales[algorithm];
+        if (!scale) return { ...airQuality, metadata: { ...airQuality?.metadata, temporarilyUnavailable: true } };
         const stpConversionFactors = AirQuality.#GetStpConversionFactors(airQuality);
-        const scale = AirQuality.Config.Scales[algorithm] ?? AirQuality.Config.Scales.UBA;
 
         switch (algorithm) {
-            case "None": {
-                return airQuality;
-            }
             case "EU_EAQI": {
                 // PollutantsToEAQI
                 Console.debug("☑️ PollutantsToEAQI");
@@ -545,7 +544,7 @@ export default class AirQuality {
 
         const [minIndex, maxIndex] = indexes;
         const [minAmount, maxAmount] = amounts;
-        const index = add(multiply(divide(subtract(maxIndex, minIndex), subtract(maxAmount, minAmount)), subtract(pollutant.amount, minAmount)), pollutant.amount > maxAmount ? maxIndex : minIndex);
+        const index = add(multiply(divide(subtract(maxIndex, minIndex), subtract(maxAmount, minAmount)), subtract(pollutant.amount, minAmount)), minIndex);
         return index;
     }
 
@@ -718,6 +717,13 @@ export default class AirQuality {
      * @param {{ stpConversionFactors?: object }} [options]
      * @returns {object} 标准化 airQuality 对象
      */
+    // Required-input protection follows WeatherKit-WK3 24c3f93 / Horatio PR #107 (Apache-2.0).
+    static #HasRiskInputs(pollutants, scale) {
+        const present = new Set(pollutants.filter(p => p && Number.isFinite(p.amount) && p.amount >= 0 && p.units === scale.pollutants[p.pollutantType]?.units).map(p => p.pollutantType));
+        const particleTypes = ["PM10", "PM2_5"].filter(type => scale.pollutants[type]);
+        return particleTypes.some(type => present.has(type)) && Object.keys(scale.pollutants).every(type => particleTypes.includes(type) || present.has(type));
+    }
+
     static #PollutantsToAQHI(pollutants, scale, options = {}) {
         Console.info("☑️ PollutantsToAQHI");
 
@@ -728,16 +734,16 @@ export default class AirQuality {
         }
 
         const stpConversionFactors = options?.stpConversionFactors;
-        const { ugm3 } = AirQuality.Config.Units.WeatherKit;
-
-        // 先做单位转换（目标单位均为 µg/m³）
-        const convertedPollutants = stpConversionFactors ? AirQuality.ConvertUnits(pollutants, stpConversionFactors, scale.pollutants) : pollutants;
+        // Each model defines its own units; Canadian AQHI gases use ppb.
+        const sourcePollutants = pollutants.map(pollutant => ({ ...pollutant }));
+        const convertedPollutants = stpConversionFactors ? AirQuality.ConvertUnits(sourcePollutants, stpConversionFactors, scale.pollutants) : sourcePollutants;
+        if (!AirQuality.#HasRiskInputs(convertedPollutants, scale)) return { metadata: { providerName: "iRingo", temporarilyUnavailable: true }, pollutants: convertedPollutants };
 
         // 按 pollutantType 索引浓度
         const getAmount = type => {
             const p = convertedPollutants.find(({ pollutantType }) => pollutantType === type);
             if (!p) return null;
-            if (p.units !== ugm3) {
+            if (p.units !== scale.pollutants[type]?.units || !Number.isFinite(p.amount) || p.amount < 0) {
                 Console.warn("PollutantsToAQHI", `${type} 单位不是 µg/m³（${p.units}），跳过`);
                 return null;
             }
@@ -784,7 +790,7 @@ export default class AirQuality {
         });
 
         // 将 %AR 映射到 1–11 的 categoryIndex (即 AQHI 指数)
-        const categoryIndex = AirQuality.CategoryIndex(totalAR, scale.categories);
+        const categoryIndex = scale.indexScaleFactor ? Math.max(1, Math.min(11, Math.round(totalAR * scale.indexScaleFactor))) : AirQuality.CategoryIndex(totalAR, scale.categories);
 
         // 以最大 %AR 对应的污染物作为主污染物
         const primaryPollutant = convertedPollutants.reduce((max, cur) => (cur.index > max.index ? cur : max), { pollutantType: "NOT_AVAILABLE", index: -1 });
@@ -811,13 +817,14 @@ export default class AirQuality {
         }
 
         const stpConversionFactors = options?.stpConversionFactors;
-        const { ugm3 } = AirQuality.Config.Units.WeatherKit;
-        const convertedPollutants = stpConversionFactors ? AirQuality.ConvertUnits(pollutants, stpConversionFactors, scale.pollutants) : pollutants;
+        const sourcePollutants = pollutants.map(pollutant => ({ ...pollutant }));
+        const convertedPollutants = stpConversionFactors ? AirQuality.ConvertUnits(sourcePollutants, stpConversionFactors, scale.pollutants) : sourcePollutants;
+        if (!AirQuality.#HasRiskInputs(convertedPollutants, scale)) return { metadata: { providerName: "iRingo", temporarilyUnavailable: true }, pollutants: convertedPollutants };
 
         const getAmount = type => {
             const p = convertedPollutants.find(({ pollutantType }) => pollutantType === type);
             if (!p) return null;
-            if (p.units !== ugm3) {
+            if (p.units !== scale.pollutants[type]?.units || !Number.isFinite(p.amount) || p.amount < 0) {
                 Console.warn("PollutantsToAQHIMulti", `${type} 单位不是 µg/m³（${p.units}），跳过`);
                 return null;
             }
@@ -2079,15 +2086,16 @@ export default class AirQuality {
                         { categoryIndex: 11, indexes: [10.41, Number.POSITIVE_INFINITY] },
                     ],
                 },
-                // β 系数（回归系数），浓度单位 µg/m³
+                // Canadian AQHI uses ppb for NO2/O3 and µg/m³ for PM2.5.
+                indexScaleFactor: 10 / 10.4,
                 betas: {
                     NO2: 0.000871,
                     O3: 0.000537,
                     PM2_5: 0.000487,
                 },
                 pollutants: {
-                    NO2: { units: "PARTS_PER_BILLION", stpConversionFactor: -1 },
-                    OZONE: { units: "PARTS_PER_BILLION", stpConversionFactor: -1 },
+                    NO2: { units: "PARTS_PER_BILLION", stpConversionFactor: 1.880472698306222 },
+                    OZONE: { units: "PARTS_PER_BILLION", stpConversionFactor: 1.96189649169881 },
                     PM2_5: { units: "MICROGRAMS_PER_CUBIC_METER", stpConversionFactor: -1 },
                 },
             },
@@ -2313,7 +2321,7 @@ export default class AirQuality {
         Console.debug("☑️ ConvertUnit");
         const friendlyUnits = AirQuality.Config.Units.Friendly;
         Console.debug("Convert", amount, "from", friendlyUnits[from], "with", fromStpConversionFactor, "to", friendlyUnits[to], "with", toStpConversionFactor);
-        if (amount < 0) {
+        if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) {
             Console.error("ConvertUnit", `Amount ${amount} < 0`);
             return -1;
         }
@@ -2331,16 +2339,6 @@ export default class AirQuality {
         const isPpxFrom = ppx.includes(from);
         const isPpxTo = ppx.includes(to);
         const isBothPpx = isPpxFrom && isPpxTo;
-        if (isBothPpx && fromStpConversionFactor !== toStpConversionFactor) {
-            if (fromStpConversionFactor <= 0 || toStpConversionFactor <= 0) {
-                Console.error("ConvertUnit", "无效的STP conversion factor", `fromStpConversionFactor: ${fromStpConversionFactor}`, `toStpConversionFactor: ${toStpConversionFactor}`);
-                return -1;
-            }
-
-            const intermediate = AirQuality.ConvertUnit(numAmount, from, ugm3, fromStpConversionFactor);
-            return AirQuality.ConvertUnit(intermediate, ugm3, to, -1, toStpConversionFactor);
-        }
-
         if (!isBothPpx && isPpxFrom && fromStpConversionFactor <= 0) {
             Console.error("ConvertUnit", `fromStpConversionFactor ${fromStpConversionFactor} <= 0`);
             return -1;

@@ -1,0 +1,68 @@
+// Identity constraints adapted from patrickyanxxxxx/WeatherKit-WK3 24c3f93 (Apache-2.0).
+const severities = new Set(["EXTREME", "SEVERE", "MODERATE", "MINOR"]);
+const genericTitles = new Set(["恶劣天气", "惡劣天氣", "极端天气", "極端天氣", "severeweather", "severeweatheralert", "extremeweather", "extremeweatheralert", "weatheralert", "other", "unknown", "其他", "其它", "未知"]);
+
+export function alertSeverity(value) {
+    const severity = typeof value === "string" ? value.toUpperCase() : "";
+    return severities.has(severity) ? severity : undefined;
+}
+
+export function alertIssuedTime(value) {
+    const seconds = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) / 1000 : Number.NaN;
+    return Number.isInteger(seconds) && seconds > 0 && seconds <= 0xffffffff ? seconds : undefined;
+}
+
+function title(alert) {
+    let value = String(alert?.eventName || alert?.description || "")
+        .normalize("NFKC")
+        .trim();
+    value = value.replace(/^.+?(?:发布|發布|更新|变更|變更|解除|取消|撤销|撤消)\s*[:：]?\s*/, "");
+    value = value.replace(/^(?:解除|取消|撤销|撤消)\s*/, "");
+    const english = value.match(/^.+?\s+issues?\s*[:：]?\s+(.+)$/i);
+    if (english) value = english[1].replace(/^(?:a|an|the)\s+/i, "");
+    value = value.toLowerCase().replace(/[。．.!！]+$/u, "");
+    const color = value.match(/(白|灰|绿|綠|蓝|藍|黄|黃|橙|红|紅|紫|黑)色|\b(white|gr[ae]y|green|blue|yellow|amber|orange|red|purple|black)\b/i)?.[0];
+    const type = value
+        .replace(/(?:白|灰|绿|綠|蓝|藍|黄|黃|橙|红|紅|紫|黑)色|\b(?:white|gr[ae]y|green|blue|yellow|amber|orange|red|purple|black)\b/gi, "")
+        .replace(/\s+/g, "")
+        .replace(/(?:预警(?:信号)?|預警(?:信號)?)+$/u, "");
+    return { type, color, generic: genericTitles.has(value.replace(/\s+/g, "")) };
+}
+
+/** Match events independently of source order; ambiguity never establishes identity. */
+export default function matchWeatherAlerts(originals = [], sources = []) {
+    const matches = originals.map(() => undefined);
+    const reasons = originals.map(() => "unmatched");
+    const candidateIndexes = originals.map((original, index) => {
+        const severity = alertSeverity(original?.severity);
+        const issuedTime = alertIssuedTime(original?.issuedTime);
+        if (!severity || !issuedTime) {
+            reasons[index] = !issuedTime ? "missing-issued-time" : "unverified-severity";
+            return [];
+        }
+        const identity = title(original);
+        const candidates = [];
+        for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex++) {
+            const source = sources[sourceIndex];
+            const candidate = title(source);
+            if (!identity.type || !candidate.type || candidate.generic) continue;
+            if (!identity.generic && (identity.type !== candidate.type || (identity.color && candidate.color && identity.color !== candidate.color))) continue;
+            if (alertSeverity(source?.severity) !== severity || alertIssuedTime(source?.issuedTime) !== issuedTime) continue;
+            if (original?.areaId && source?.areaId && original.areaId !== source.areaId) continue;
+            candidates.push(sourceIndex);
+        }
+        if (candidates.length !== 1) reasons[index] = candidates.length ? "ambiguous-match" : "identity-mismatch";
+        return candidates;
+    });
+    const uses = new Map();
+    for (const indexes of candidateIndexes) if (indexes.length === 1) uses.set(indexes[0], (uses.get(indexes[0]) ?? 0) + 1);
+    candidateIndexes.forEach((indexes, index) => {
+        if (indexes.length !== 1) return;
+        if (uses.get(indexes[0]) !== 1) reasons[index] = "shared-candidate";
+        else {
+            matches[index] = sources[indexes[0]];
+            reasons[index] = "matched";
+        }
+    });
+    return { matches, reasons, matched: matches.filter(Boolean).length };
+}
