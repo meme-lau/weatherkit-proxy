@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Builder, ByteBuffer } from "flatbuffers";
 import app from "../src/Hono.js";
@@ -222,6 +223,31 @@ for (const version of ["v2", "v3"]) {
             } else assert.equal(result, undefined);
         });
     }
+
+    test(`${version} partial regional cancellation preserves the active Apple alert`, async t => {
+        const detailsUrl = "https://www.qweather.com/severe-weather/xiangzhou-101280704.html?from=AppleWeatherService";
+        const source = encode(version, {
+            weatherAlerts: {
+                metadata: { providerName: "QWeather", language: "zh-CN", expireTime: now + 600 },
+                detailsUrl,
+                alerts: [{ id: "00000000-0000-4000-8000-000000000001", description: "雷电黄色预警", urgency: "EXPECTED", responses: ["MONITOR"], issuedTime: now, expireTime: now + 86400 }],
+            },
+        });
+        const html = readFileSync(new URL("./fixtures/qweather-partial-cancellation.html", import.meta.url), "utf8");
+        t.mock.method(globalThis, "fetch", async url => {
+            const host = new URL(url).hostname;
+            if (host === "weatherkit.apple.com") return new Response(source, { headers: { "content-type": contentType } });
+            if (host === "www.qweather.com") return new Response(html, { headers: { "content-type": "text/html" } });
+            throw new Error(`Unexpected provider: ${host}`);
+        });
+        const result = await request(version, "weatherAlerts", { WeatherAlerts: { Provider: "QWeatherWeb" } });
+        assert.equal(result.alerts.length, 1);
+        assert.equal(result.alerts[0].urgency, "EXPECTED");
+        assert.deepEqual(result.alerts[0].responses, ["MONITOR"]);
+        assert.equal(result.alerts[0].id, "00000000-0000-4000-8000-000000000001");
+        assert.equal(result.alerts[0].expireTime, now + 86400);
+        assert.equal(result.metadata.expireTime, now + 600);
+    });
 
     for (const cancelled of [false, true]) {
         test(`${version} enriches ${cancelled ? "cancelled" : "severe"} alerts using provider enums`, async t => {

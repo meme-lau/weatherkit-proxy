@@ -167,6 +167,30 @@ test("QWeather 网页沿用紧急程度、最新同类、解除状态与严重�
     assert.deepEqual(summaries.at(-1).responses, ["ALLCLEAR"]);
 });
 
+test("部分地区解除且其他地区仍生效时，网页与详情不标记整条解除", () => {
+    const html = readFileSync(new URL("./fixtures/qweather-partial-cancellation.html", import.meta.url), "utf8");
+    const extracted = QWeather.ExtractWeatherAlertPage(html);
+    assert.equal(extracted.alerts.length, 1);
+    assert.notEqual(extracted.alerts[0].cancelled, true);
+    assert.notEqual(extracted.alerts[0].urgency, "past");
+    assert.ok(!extracted.alerts[0].responses?.includes("allClear"));
+    const [detail] = WeatherAlerts.Build(extracted, { identifier: "xiangzhou-101280704", language: "zh-CN" });
+    assert.notEqual(detail.urgency, "past");
+    assert.ok(!detail.responses.includes("allClear"));
+    assert.ok(detail.messages.some(message => message.text.includes("万山区雷电黄色预警信号仍在生效")));
+});
+
+test("部分解除正文不会在预警合并阶段覆盖 Apple 的有效状态", () => {
+    const targets = [{ description: "雷电黄色预警", urgency: "EXPECTED", responses: ["MONITOR"] }];
+    WeatherAlerts.mergeAlerts(targets, [{
+        description: "雷电黄色预警",
+        message: "解除合作区雷电预警信号，万山区雷电黄色预警信号仍在生效。",
+        urgency: "future",
+    }]);
+    assert.equal(targets[0].urgency, "EXPECTED");
+    assert.deepEqual(targets[0].responses, ["MONITOR"]);
+});
+
 test("天气预警只保留网页补全与 WeatherKit，旧 API 配置无请求迁移到网页", () => {
     assert.equal(typeof QWeather.prototype.WeatherAlert, "undefined");
     assert.equal(typeof ColorfulClouds.prototype.WeatherAlert, "undefined");

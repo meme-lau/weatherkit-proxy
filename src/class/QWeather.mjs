@@ -1,4 +1,5 @@
 import AirQuality from "../class/AirQuality.mjs";
+import isWeatherAlertCancellationText from "../function/isWeatherAlertCancellationText.mjs";
 import { Console, fetch } from "../utils/index.mjs";
 import ForecastNextHour from "./ForecastNextHour.mjs";
 import Weather from "./Weather.mjs";
@@ -257,7 +258,7 @@ export default class QWeather {
             const source = parsedHeadline.source || dataSource || "QWeather";
             const classColor = start.className.match(/warning--(white|gray|green|blue|yellow|amber|orange|red|purple|black)/i)?.[1];
             const warningColor = QWeather.#NormalizeWeatherAlertColor(classColor, headline, message);
-            const cancelled = QWeather.#IsCancelledWeatherAlertText(headline, message);
+            const cancelled = isWeatherAlertCancellationText(headline, message);
 
             alerts.push({
                 ...(cancelled ? { cancelled: true } : {}),
@@ -1209,11 +1210,6 @@ export default class QWeather {
         const issues = title.match(/^(.+?)\s+issues?\b\s*[:：]?\s*(.+)$/i);
         if (issues?.[1] && issues?.[2]) return { eventName: issues[2].trim(), source: issues[1].trim() };
         return { eventName: title, source: "" };
-    }
-
-    static #IsCancelledWeatherAlertText(...values) {
-        const text = values.map(value => String(value ?? "")).join("\n");
-        return /(?:解除|取消|撤销|撤消).{0,30}(?:预警|預警|警报|警報|警示)|\b(?:cancelled|canceled|all[ -]?clear)\b/i.test(text);
     }
 
     static #WeatherAlertSeverityFromColor(colorCode) {

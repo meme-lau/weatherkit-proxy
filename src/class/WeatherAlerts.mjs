@@ -4,6 +4,8 @@
  * QWeather's public severe-weather page is the only enrichment source.
  * WeatherKit keeps Apple's original alert data untouched.
  */
+import isWeatherAlertCancellationText from "../function/isWeatherAlertCancellationText.mjs";
+
 export default class WeatherAlerts {
     /** Resolve weather-alert enrichment to an explicitly supported provider. */
     static ResolveProvider(settings) {
@@ -407,7 +409,7 @@ export default class WeatherAlerts {
             )
         )
             return true;
-        return /(?:解除|取消|撤销|撤消).{0,30}(?:预警|預警|警报|警報|警示)|\b(?:cancelled|canceled|all[ -]?clear)\b/i.test([alert?.description, alert?.message].map(value => String(value ?? "")).join("\n"));
+        return isWeatherAlertCancellationText(alert?.description, alert?.message);
     }
 
     static #SeverityRank(severity) {
