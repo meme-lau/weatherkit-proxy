@@ -526,7 +526,7 @@ export default class QWeather {
                                     perceivedPrecipitationIntensity: 0,
                                     precipitationChance: 0,
                                     precipitationIntensity: Number.parseFloat(minutely.precip) * 12,
-                                    startTime: new Date(minutely.fxTime) / 1000,
+                                    startTime: Math.trunc(new Date(minutely.fxTime).getTime() / 1000),
                                 };
                                 let minutes = [{ ...minute }, { ...minute }, { ...minute }, { ...minute }, { ...minute }];
                                 minutes = minutes.map((minute, index) => {

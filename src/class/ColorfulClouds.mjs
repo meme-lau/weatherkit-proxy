@@ -194,7 +194,8 @@ export default class ColorfulClouds {
 
                                 providerName: "彩云天气",
                                 readTime: timeStamp,
-                                reportedTime: body?.server_time,
+                                // WeatherKit timestamps are whole Unix seconds (WK3 validates them).
+                                reportedTime: Number.isFinite(body?.server_time) ? Math.trunc(body.server_time) : undefined,
                                 temporarilyUnavailable: false,
                                 sourceType: "MODELED",
                             };

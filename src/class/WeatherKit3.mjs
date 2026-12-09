@@ -6,6 +6,12 @@ import { Console } from "../utils/index.mjs";
 const VECTOR_LIMIT = 8192;
 const ITEM_LIMIT = 100_000;
 const FLOAT_MAX = 3.4028234663852886e38;
+// Shared alert enrichment emits the pinned WK2 names. Translate names, never
+// numeric ordinals: WK2 and WK3 use different enum layouts.
+const providerEnumAliases = {
+    ImportanceType: { HIGHER: "HIGH", LOWER: "LOW" },
+    ResponseType: { ALLCLEAR: "ALL_CLEAR" },
+};
 const scalars = {
     bool: { width: 1, read: "readUint8", write: "Int8", min: 0, max: 1 },
     byte: { width: 1, read: "readInt8", write: "Int8", min: -128, max: 127 },
@@ -87,7 +93,11 @@ function writeValue(builder, value, field, budget) {
         if (typeof value !== "string") throw new TypeError("Expected a WK3 string");
         return builder.createString(value);
     }
-    if (values) value = values.indexOf(value);
+    if (values) {
+        const aliases = providerEnumAliases[type];
+        if (aliases && Object.hasOwn(aliases, value)) value = aliases[value];
+        value = values.indexOf(value);
+    }
     if (type === "bool" && typeof value === "boolean") value = Number(value);
     if (!Number.isFinite(value) || value < scalar.min || value > scalar.max || (type !== "float" && !Number.isInteger(value))) {
         throw new RangeError(`Invalid WK3 ${field.name}`);
