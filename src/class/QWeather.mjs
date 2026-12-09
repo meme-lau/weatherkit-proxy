@@ -500,7 +500,19 @@ export default class QWeather {
             switch (body?.code) {
                 case "200": {
                     const timeStamp = (Date.now() / 1000) | 0;
-                    const reportedTime = Math.trunc(new Date(body?.updateTime).getTime() / 1000);
+                    const reportedTime = Math.trunc(Date.parse(body?.updateTime) / 1000);
+                    const minutes = body.minutely;
+                    if (
+                        !Number.isFinite(reportedTime) ||
+                        !Array.isArray(minutes) ||
+                        !minutes.length ||
+                        minutes.some(minute => {
+                            const value = minute?.precip;
+                            return (typeof value !== "number" && typeof value !== "string") || String(value).trim() === "" || !Number.isFinite(Number(value)) || Number(value) < 0 || !Number.isFinite(Date.parse(minute?.fxTime));
+                        })
+                    ) {
+                        throw new TypeError("Invalid minutely precipitation series or timestamps");
+                    }
                     let minuteStemp = new Date(body?.updateTime).setSeconds(0, 0);
                     minuteStemp = minuteStemp.valueOf() / 1000;
                     forecastNextHour = {
@@ -525,7 +537,7 @@ export default class QWeather {
                                 const minute = {
                                     perceivedPrecipitationIntensity: 0,
                                     precipitationChance: 0,
-                                    precipitationIntensity: Number.parseFloat(minutely.precip) * 12,
+                                    precipitationIntensity: Number(minutely.precip) * 12,
                                     startTime: Math.trunc(new Date(minutely.fxTime).getTime() / 1000),
                                 };
                                 let minutes = [{ ...minute }, { ...minute }, { ...minute }, { ...minute }, { ...minute }];
@@ -558,6 +570,7 @@ export default class QWeather {
             }
         } catch (error) {
             Console.error(`Minutely: ${error}`);
+            forecastNextHour = undefined;
         } finally {
             //Console.debug(`forecastNextHour: ${JSON.stringify(forecastNextHour, null, 2)}`);
             Console.debug("✅ Minutely");
@@ -825,7 +838,7 @@ export default class QWeather {
     }
 
     #Metadata(attributionUrl = `https://www.qweather.com/`, sourceType = "MODELED", temporarilyUnavailable = false) {
-        const timeStamp = Date.now() / 1000;
+        const timeStamp = Math.trunc(Date.now() / 1000);
         return {
             longitude: this.longitude,
             providerName: "和风天气",
@@ -1233,7 +1246,9 @@ export default class QWeather {
     }
 
     #ConvertTimeStamp(fxDate, time, timezoneOffset) {
+        if (!time) return undefined;
         const dateTime = `${fxDate}T${time}:00${timezoneOffset}`;
-        return (new Date(dateTime).getTime() / 1000) | 0;
+        const seconds = new Date(dateTime).getTime() / 1000;
+        return Number.isFinite(seconds) ? Math.trunc(seconds) : undefined;
     }
 }

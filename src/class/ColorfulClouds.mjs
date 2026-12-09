@@ -184,6 +184,10 @@ export default class ColorfulClouds {
                 case "ok":
                     switch (body?.result?.minutely?.status) {
                         case "ok": {
+                            const intensities = body.result.minutely.precipitation_2h;
+                            if (!Array.isArray(intensities) || !intensities.length || intensities.some(value => !Number.isFinite(value) || value < 0)) {
+                                throw new TypeError("Invalid minutely precipitation series");
+                            }
                             const timeStamp = (Date.now() / 1000) | 0;
                             const metadata = {
                                 attributionUrl: "https://www.caiyunapp.com/h5",
@@ -209,6 +213,7 @@ export default class ColorfulClouds {
                             });
                             let serverTime = body?.server_time;
                             if (!serverTime) serverTime = Math.trunc(Date.now() / 1000);
+                            if (!Number.isFinite(serverTime) || serverTime <= 0) throw new TypeError("Invalid minutely timestamp");
                             let minuteStemp = new Date(serverTime * 1000).setSeconds(0, 0);
                             minuteStemp = minuteStemp.valueOf() / 1000 - 60;
                             forecastNextHour = {
@@ -251,6 +256,7 @@ export default class ColorfulClouds {
             }
         } catch (error) {
             Console.error(`Minutely: ${error}`);
+            forecastNextHour = undefined;
         } finally {
             //Console.debug(`forecastNextHour: ${JSON.stringify(forecastNextHour, null, 2)}`);
             Console.debug("✅ Minutely");
@@ -317,7 +323,7 @@ export default class ColorfulClouds {
 
                                 providerName: "彩云天气",
                                 readTime: timeStamp,
-                                reportedTime: body?.server_time,
+                                reportedTime: Number.isFinite(body?.server_time) ? Math.trunc(body.server_time) : undefined,
                                 temporarilyUnavailable: false,
                                 sourceType: "STATION",
                             };

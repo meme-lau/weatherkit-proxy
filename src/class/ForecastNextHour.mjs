@@ -103,6 +103,7 @@ export default class ForecastNextHour {
 
     static Minute(minutes = [], description = "", units = "mmph") {
         Console.debug("☑️ Minute");
+        if (typeof description !== "string") description = "";
         let precipitationType = ForecastNextHour.PrecipitationType(description);
         // 如果文本推断为晴天，但实际存在降水，则默认回退为 RAIN
         if (precipitationType === "CLEAR" && minutes.some(m => m.precipitationIntensity > 0)) {

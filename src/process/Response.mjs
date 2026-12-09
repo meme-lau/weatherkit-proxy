@@ -585,6 +585,14 @@ async function InjectForecastNextHour(forecastNextHour, Settings, enviroments, p
             Console.info("InjectForecastNextHour", "未来一小时无明显降水，跳过注入并清除该模块（隐藏空白卡片）");
             forecastNextHour = undefined;
         } else {
+            if (enviroments.weatherKit3) {
+                // Shared providers use WK2's zero sentinel for an open-ended period.
+                // WK3 endTime is nullable: explicit zero means the Unix epoch, not
+                // "no end". Normalize only provider segments, preserving Apple data.
+                for (const segment of [...(newForecastNextHour.condition ?? []), ...(newForecastNextHour.summary ?? [])]) {
+                    if (segment?.endTime === 0) delete segment.endTime;
+                }
+            }
             newForecastNextHour.metadata = { ...forecastNextHour?.metadata, ...newForecastNextHour.metadata };
             forecastNextHour = { ...forecastNextHour, ...newForecastNextHour };
         }

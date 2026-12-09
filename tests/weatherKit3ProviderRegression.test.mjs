@@ -4,6 +4,7 @@ import { Builder, ByteBuffer } from "flatbuffers";
 import app from "../src/Hono.js";
 import WeatherKit2 from "../src/class/WeatherKit2.mjs";
 import WeatherKit3 from "../src/class/WeatherKit3.mjs";
+import QWeather from "../src/class/QWeather.mjs";
 import { encodeConfigPayload } from "../src/function/configPayload.mjs";
 
 const contentType = "application/vnd.apple.flatbuffer";
@@ -31,6 +32,86 @@ async function request(version, dataset, settings = {}) {
 }
 
 for (const version of ["v2", "v3"]) {
+    for (const provider of ["ColorfulClouds", "QWeather"]) {
+        for (const invalid of ["missing", "empty", "negative", "null", "bad-time", ...(provider === "QWeather" ? ["boolean", "bad-update"] : [])]) {
+            test(`${version} keeps Apple rain when ${provider} minutes are ${invalid}`, async t => {
+                const source = encode(version, {
+                    forecastNextHour: {
+                        metadata: { providerName: "Apple" },
+                        forecastStart: now,
+                        forecastEnd: now + 3600,
+                        condition: [],
+                        summary: [],
+                        minutes: [{ startTime: now, precipitationIntensity: 6, perceivedPrecipitationIntensity: 1.2 }],
+                    },
+                });
+                t.mock.method(globalThis, "fetch", async url => {
+                    if (new URL(url).hostname === "weatherkit.apple.com") return new Response(source, { headers: { "content-type": contentType } });
+                    const values = invalid === "missing" ? undefined : invalid === "empty" ? [] : [invalid === "negative" ? -1 : invalid === "boolean" ? true : invalid === "null" ? null : 6];
+                    return Response.json(
+                        provider === "ColorfulClouds"
+                            ? { status: "ok", server_time: invalid === "bad-time" ? "invalid" : now, result: { minutely: { status: "ok", description: "有雨", precipitation_2h: values } } }
+                            : { code: "200", updateTime: invalid === "bad-update" ? null : new Date(now * 1000).toISOString(), summary: "有雨", minutely: values?.map(precip => ({ fxTime: invalid === "bad-time" ? "invalid" : new Date(now * 1000).toISOString(), precip })) },
+                    );
+                });
+                const result = await request(version, "forecastNextHour", { NextHour: { Provider: provider } });
+                assert.equal(result?.metadata.providerName, "Apple", "invalid provider data must not erase a usable Apple forecast");
+                assert.equal(result.minutes[0].precipitationIntensity, 6);
+            });
+        }
+    }
+    // Zero meant an omitted endTime in WK2. In WK3 it is an explicit Unix epoch,
+    // so an ongoing segment must use an absent optional timestamp instead.
+    for (const provider of ["ColorfulClouds", "QWeather"]) {
+        for (const scenario of [
+            { name: "ongoing rain", rainFrom: 0, rainTo: 120, token: "CONSTANT", conditionEnd: null, summaryEnd: null },
+            { name: "ongoing heavy rain", rainFrom: 0, rainTo: 120, intensity: 60, token: "CONSTANT", conditionEnd: null, summaryEnd: null },
+            { name: "rain with null description", rainFrom: 0, rainTo: 120, description: null, token: "CONSTANT", conditionEnd: null, summaryEnd: null },
+            { name: "rain starting in ten minutes", rainFrom: 10, rainTo: 120, token: "START", conditionEnd: 600, summaryEnd: 600 },
+            { name: "rain stopping in five minutes", rainFrom: 0, rainTo: 5, token: "STOP", conditionEnd: 300, summaryEnd: 300 },
+            { name: "rain stopping in thirty minutes", rainFrom: 0, rainTo: 30, token: "CONSTANT", conditionEnd: null, summaryEnd: 1800 },
+        ]) {
+            test(`${version} ${provider} keeps valid end times for ${scenario.name}`, async t => {
+                t.mock.method(Date, "now", () => now * 1000);
+                t.mock.method(globalThis, "fetch", async url => {
+                    if (new URL(url).hostname === "weatherkit.apple.com") return new Response(encode(version, {}), { headers: { "content-type": contentType } });
+                    const intensity = index => (index >= scenario.rainFrom && index < scenario.rainTo ? (scenario.intensity ?? 6) : 0);
+                    const description = Object.hasOwn(scenario, "description") ? scenario.description : "未来两小时有雨";
+                    if (provider === "ColorfulClouds")
+                        return Response.json({
+                            status: "ok",
+                            server_time: now,
+                            location: [22.54, 114.06],
+                            result: {
+                                minutely: {
+                                    status: "ok",
+                                    description,
+                                    probability: [0.95, 0.95, 0.95, 0.95],
+                                    precipitation_2h: Array.from({ length: 120 }, (_, index) => intensity(index)),
+                                },
+                            },
+                        });
+                    return Response.json({ code: "200", updateTime: new Date(now * 1000).toISOString(), summary: description, minutely: Array.from({ length: 24 }, (_, index) => ({ fxTime: new Date((now + index * 300) * 1000).toISOString(), precip: String(intensity(index * 5) / 12) })) });
+                });
+                const result = await request(version, "forecastNextHour", { NextHour: { Provider: provider } });
+                assert.ok(result, "a visible rain forecast must be retained");
+                const start = provider === "ColorfulClouds" ? now - 60 : now;
+                const openEnd = version === "v3" ? undefined : 0;
+                assert.equal(result.condition[0].forecastToken, scenario.token);
+                if (scenario.intensity === 60) assert.equal(result.condition[0].beginCondition, "HEAVY_RAIN");
+                assert.equal(result.condition[0].endTime, scenario.conditionEnd === null ? openEnd : start + scenario.conditionEnd);
+                assert.equal(result.summary[0].endTime, scenario.summaryEnd === null ? openEnd : start + scenario.summaryEnd);
+                assert.equal(result.condition.at(-1).endTime, openEnd);
+                assert.equal(result.summary.at(-1).endTime, openEnd);
+                for (const row of [...result.condition, ...result.summary]) {
+                    assert.ok(row.endTime === openEnd || row.endTime > row.startTime, "a forecast segment must never end before it starts");
+                }
+                assert.equal(result.minutes.length, 85);
+                assert.ok(result.minutes.some(minute => minute.perceivedPrecipitationIntensity > 0.1));
+            });
+        }
+    }
+
     for (const fractional of [false, true]) {
         test(`${version} rainy Caiyun minutes survive ${fractional ? "fractional" : "integer"} server timestamps`, async t => {
             t.mock.method(Date, "now", () => now * 1000);
@@ -138,3 +219,54 @@ for (const version of ["v2", "v3"]) {
         assert.equal(result.minutes.length, 85);
     });
 }
+
+test("WK3 Caiyun daily forecast accepts fractional provider timestamps", async t => {
+    t.mock.method(globalThis, "fetch", async url => {
+        if (new URL(url).hostname === "weatherkit.apple.com") return new Response(encode("v3", {}), { headers: { "content-type": contentType } });
+        return Response.json({
+            status: "ok",
+            server_time: now + 0.625,
+            location: [22.54, 114.06],
+            result: {
+                daily: {
+                    status: "ok",
+                    skycon: [{ date: "2027-01-15T00:00:00+08:00", value: "HEAVY_RAIN" }],
+                    temperature: [{ min: 20, max: 25 }],
+                },
+            },
+        });
+    });
+    const result = await request("v3", "forecastDaily");
+    assert.ok(result, "valid daily data must not be rejected with the metadata");
+    assert.equal(result.metadata.reportedTime, now);
+    assert.equal(result.days[0].temperatureMax, 25);
+    assert.deepEqual(result.days[0].conditionCode, ["HEAVY_RAIN"]);
+});
+
+test("WK3 QWeather missing astronomical events preserve usable Apple times", async t => {
+    const forecastStart = Date.parse("2027-01-15T00:00:00+08:00") / 1000;
+    const source = encode("v3", { forecastDaily: { metadata: { providerName: "Apple" }, days: [{ forecastStart, forecastEnd: forecastStart + 86400, moonrise: forecastStart + 3600, moonset: forecastStart + 7200, sunrise: forecastStart + 21600, sunset: forecastStart + 64800 }] } });
+    t.mock.method(globalThis, "fetch", async url =>
+        new URL(url).hostname === "weatherkit.apple.com"
+            ? new Response(source, { headers: { "content-type": contentType } })
+            : Response.json({ code: "200", updateTime: "2027-01-15T12:00:00+08:00", daily: [{ fxDate: "2027-01-15", tempMax: "28", textDay: "中雨", moonrise: "", moonset: "", sunrise: "invalid", sunset: "17:00" }] }),
+    );
+    const result = await request("v3", "forecastDaily", { Weather: { Provider: "QWeather", Replace: ["CN"] } });
+    assert.equal(result.days[0].temperatureMax, 28);
+    assert.equal(result.days[0].moonrise, forecastStart + 3600);
+    assert.equal(result.days[0].moonset, forecastStart + 7200);
+    assert.equal(result.days[0].sunrise, forecastStart + 21600);
+    assert.equal(result.days[0].sunset, forecastStart + 61200);
+});
+
+test("QWeather air quality can backfill WK3 at a fractional wall-clock second", async t => {
+    t.mock.method(Date, "now", () => now * 1000 + 625);
+    t.mock.method(globalThis, "fetch", async () => Response.json({ indexes: [{ aqi: "46", code: "us-epa", level: null, primaryPollutant: { code: "pm25" } }], pollutants: [{ code: "pm25", concentration: { value: 10, unit: "μg/m³" }, subIndexes: [{ code: "us-epa", aqi: 46 }] }] }));
+    const product = await new QWeather({ country: "CN", latitude: 22.54, longitude: 114.06 }, "test").CurrentAirQuality();
+    const bytes = encode("v3", { airQuality: product });
+    const result = WeatherKit3.decodeProducts(new ByteBuffer(bytes), ["airQuality"]).products.airQuality;
+    assert.equal(result.metadata.readTime, now);
+    assert.equal(result.metadata.reportedTime, now);
+    assert.equal(result.metadata.expireTime, now + 3600);
+    assert.equal(result.index, 46);
+});
