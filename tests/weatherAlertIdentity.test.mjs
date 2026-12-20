@@ -62,3 +62,37 @@ test("unique generic Apple event can be enriched by matching severity and issuan
     assert.equal(alerts[0].description, "雷电黄色预警");
     assert.equal(alerts[0].id, "00000000-0000-4000-8000-000000000001");
 });
+
+test("a concrete phenomenon disambiguates generic Apple titles without guessing by severity", () => {
+    const cold = source({ description: "寒冷黄色预警", eventName: "寒冷黄色预警" });
+    const original = apple({ description: "极端天气", phenomenon: "寒冷" });
+    WeatherAlerts.mergeAlerts([original], [source()]);
+    assert.equal(original.description, "极端天气");
+    WeatherAlerts.mergeAlerts([original], [source(), cold]);
+    assert.equal(original.description, "寒冷黄色预警");
+    assert.equal(original.phenomenon, "寒冷");
+});
+
+test("generic phenomenon and short Apple title are enriched together", () => {
+    const original = apple({ description: "雷电", phenomenon: "极端天气" });
+    WeatherAlerts.mergeAlerts([original], [source()]);
+    assert.equal(original.description, "雷电黄色预警");
+    assert.equal(original.phenomenon, "雷电黄色预警");
+});
+
+test("minute precision never crosses a minute or relaxes second-precision or generic matches", () => {
+    const minute = source({ issuedTimePrecision: "minute" });
+    for (const [original, page] of [
+        [apple({ issuedTime: issuedTime - 1 }), minute],
+        [apple({ issuedTime: issuedTime + 60 }), minute],
+        [apple({ issuedTime: issuedTime + 1 }), source()],
+        [apple({ issuedTime: issuedTime + 1, description: "极端天气", phenomenon: "Met" }), minute],
+        [apple({ areaId: "442000" }), source({ areaId: "101281701" })],
+        [apple({ areaId: "442000", areaName: "中山市" }), source({ areaId: "101280601", areaIdFromPage: true, areaName: "深圳市" })],
+        [apple({ areaId: "101010100" }), source({ areaId: "101281701", areaIdFromPage: true })],
+    ]) {
+        const before = structuredClone(original);
+        WeatherAlerts.mergeAlerts([original], [page]);
+        assert.deepEqual(original, before);
+    }
+});

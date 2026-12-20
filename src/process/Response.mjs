@@ -9,8 +9,8 @@ import WeatherKit2 from "../class/WeatherKit2.mjs";
 import WeatherKit3 from "../class/WeatherKit3.mjs";
 import buildSettings from "../function/buildSettings.mjs";
 import database from "../function/database.mjs";
-import mergeWeatherKitAvailability from "../function/mergeWeatherKitAvailability.mjs";
 import matchWeatherAlerts from "../function/matchWeatherAlerts.mjs";
+import mergeWeatherKitAvailability from "../function/mergeWeatherKitAvailability.mjs";
 import { buildNativeAlertDetailsURL } from "../function/nativeAlertDetails.mjs";
 import parseWeatherKitURL from "../function/parseWeatherKitURL.mjs";
 import createWeatherAlertsTrace from "../function/weatherAlertsTrace.mjs";
@@ -330,22 +330,26 @@ async function processWeatherKit3(url, request, response, format, { Settings, pr
             weatherAlerts: product => InjectWeatherAlerts(product, Settings, enviroments, parameters, request.headers),
         };
         const changes = new Map();
-        await Promise.all(names.filter(name => !failed.has(name)).map(async name => {
-            try {
-                const original = products[name];
-                const result = await injectors[name](structuredClone(original));
-                if (result === undefined && original && name === "forecastNextHour") {
-                    changes.set(name, undefined);
-                    return;
-                }
-                if (!result?.metadata || result.metadata.temporarilyUnavailable || (!original && !result.metadata.providerName)) return;
-                if (JSON.stringify(original) === JSON.stringify(result)) return;
-                delete result.metadata.providerLogo;
-                changes.set(name, result);
-            } catch (error) {
-                Console.warn("WeatherKit3.inject", name, error.message);
-            }
-        }));
+        await Promise.all(
+            names
+                .filter(name => !failed.has(name))
+                .map(async name => {
+                    try {
+                        const original = products[name];
+                        const result = await injectors[name](structuredClone(original));
+                        if (result === undefined && original && name === "forecastNextHour") {
+                            changes.set(name, undefined);
+                            return;
+                        }
+                        if (!result?.metadata || result.metadata.temporarilyUnavailable || (!original && !result.metadata.providerName)) return;
+                        if (JSON.stringify(original) === JSON.stringify(result)) return;
+                        delete result.metadata.providerLogo;
+                        changes.set(name, result);
+                    } catch (error) {
+                        Console.warn("WeatherKit3.inject", name, error.message);
+                    }
+                }),
+        );
 
         let overlay = binary && changes.size ? WeatherKit3.createOverlay(source) : undefined;
         if (overlay) {
@@ -610,8 +614,24 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
 
     const providerName = WeatherAlerts.ResolveProvider(Settings);
     if (!WeatherAlerts.CanUseProvider(Settings, providerName)) return weatherAlerts;
-    const sourceAlerts = await enviroments.qWeather.WeatherAlertWeb(weatherAlerts.detailsUrl, requestHeaders, weatherAlerts.metadata.language || parameters.language);
-    if (!Array.isArray(sourceAlerts?.alerts) || !sourceAlerts.alerts.length) return weatherAlerts;
+    // Some responses only carry the page URL on individual summaries.
+    const pageUrl = weatherAlerts.detailsUrl || weatherAlerts.alerts[0]?.detailsUrl;
+    const identifier = QWeather.ParseWeatherAlertPageURL(pageUrl);
+    if (identifier) {
+        for (const alert of weatherAlerts.alerts) {
+            const region = QWeather.ParseWeatherAlertPageURL(alert?.detailsUrl);
+            if (!region && weatherAlerts.detailsUrl) continue;
+            if (region !== identifier) {
+                Console.info("WeatherAlerts.enrich", { total: weatherAlerts.alerts.length, matched: 0, detailsConverted: false, reason: "inconsistent-pages" });
+                return weatherAlerts;
+            }
+        }
+    }
+    const sourceAlerts = await enviroments.qWeather.WeatherAlertWeb(pageUrl, requestHeaders, weatherAlerts.metadata.language || parameters.language);
+    if (!Array.isArray(sourceAlerts?.alerts) || !sourceAlerts.alerts.length) {
+        Console.info("WeatherAlerts.enrich", { total: weatherAlerts.alerts.length, matched: 0, detailsConverted: false, reason: identifier ? "empty-page" : "unsupported-page-url" });
+        return weatherAlerts;
+    }
     const identity = matchWeatherAlerts(weatherAlerts.alerts, sourceAlerts.alerts);
     const reasons = Object.fromEntries([...new Set(identity.reasons)].map(reason => [reason, identity.reasons.filter(value => value === reason).length]));
     if (!identity.matched) {
@@ -627,20 +647,18 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
             ...(Array.isArray(alert?.responses) ? { responses: [...alert.responses] } : {}),
         })),
     };
-    WeatherAlerts.mergeAlerts(candidate.alerts, sourceAlerts.alerts);
+    WeatherAlerts.applyMatches(candidate.alerts, identity.matches);
     if (sourceAlerts.attributionUrl) candidate.metadata.attributionUrl = sourceAlerts.attributionUrl;
     let detailsConverted = false;
-    if (identity.matched === candidate.alerts.length) {
-        const identifier = QWeather.ParseWeatherAlertPageURL(weatherAlerts.detailsUrl);
-        if (identifier) {
-            try {
-                const detailsUrl = buildNativeAlertDetailsURL({ identifier, language: weatherAlerts.metadata.language || parameters.language || "zh-CN", timezone: parameters.timezone, alerts: candidate.alerts });
-                candidate.detailsUrl = detailsUrl;
-                for (const alert of candidate.alerts) alert.detailsUrl = detailsUrl;
-                detailsConverted = true;
-            } catch {
-                // A locator requires every original identity; retain original URLs otherwise.
-            }
+    if (identifier && identity.matched === candidate.alerts.length) {
+        try {
+            const detailsUrl = buildNativeAlertDetailsURL({ identifier, language: weatherAlerts.metadata.language || parameters.language || "zh-CN", timezone: parameters.timezone, alerts: candidate.alerts });
+            candidate.detailsUrl = detailsUrl;
+            for (const alert of candidate.alerts) alert.detailsUrl = detailsUrl;
+            detailsConverted = true;
+        } catch {
+            // A locator requires every original identity; retain original URLs otherwise.
+            reasons["invalid-locator"] = 1;
         }
     }
     Console.info("WeatherAlerts.enrich", { total: candidate.alerts.length, matched: identity.matched, detailsConverted, reasons });

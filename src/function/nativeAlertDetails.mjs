@@ -94,7 +94,7 @@ export async function resolveNativeAlertDetails(ids, language, fetchAlerts) {
     const country = /-101\d{6}$/.test(payload.region) ? "CN" : "";
     return matches.map((source, index) => {
         const detail = WeatherAlerts.Build({ ...extracted, alerts: [source] }, { identifier: payload.region, language, countryCode: country, eventSource: country, attributionUrl: QWeather.BuildWeatherAlertPageURL(payload.region, language, false)?.toString() })[0];
-        const id = payload.alerts[index].id;
-        return { ...detail, id, detailsUrl: `#${id}`, precedence: index };
+        const { id, areaId } = payload.alerts[index];
+        return { ...detail, ...(areaId ? { areaId } : {}), id, detailsUrl: `#${id}`, precedence: index };
     });
 }

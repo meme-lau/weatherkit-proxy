@@ -266,6 +266,8 @@ export default class QWeather {
                 ...(parsedHeadline.eventName ? { eventName: parsedHeadline.eventName } : {}),
                 guidelines,
                 issuedTime: issueDate.toISOString(),
+                // Do not treat the seconds added by toISOString() as observed.
+                ...(/T\d{2}:\d{2}(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalizedIssueText) ? { issuedTimePrecision: "minute" } : {}),
                 message,
                 reportedAt: issueDate.toISOString(),
                 ...(cancelled ? { responses: ["allClear"] } : {}),
@@ -325,7 +327,7 @@ export default class QWeather {
             ...extracted,
             alerts: extracted.alerts.map(alert => ({
                 ...alert,
-                ...(areaId && !alert.areaId ? { areaId } : {}),
+                ...(areaId && !alert.areaId ? { areaId, areaIdFromPage: true } : {}),
                 ...(extracted.areaName && !alert.areaName ? { areaName: extracted.areaName } : {}),
             })),
         };

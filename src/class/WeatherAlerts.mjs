@@ -57,6 +57,10 @@ export default class WeatherAlerts {
         if (!Array.isArray(target) || !Array.isArray(source) || !target.length || !source.length) return target;
 
         const { matches } = matchWeatherAlerts(target, source);
+        return WeatherAlerts.applyMatches(target, matches);
+    }
+
+    static applyMatches(target, matches) {
         for (let index = 0; index < target.length; index++) {
             if (matches[index]) WeatherAlerts.#FillAlert(target[index], matches[index]);
         }
@@ -135,7 +139,10 @@ export default class WeatherAlerts {
         // summary. Keep the provider's CAP category for the v1 details JSON,
         // but do not replace a missing Apple summary with a generic value such
         // as "Met"; WeatherKit clients consume this as the event summary.
-        WeatherAlerts.#FillEnum(target, "phenomenon", source.eventName || source.phenomenon);
+        if (!String(target.phenomenon ?? "").trim() || WeatherAlerts.#IsGenericDescription(target.phenomenon)) {
+            const summary = WeatherAlerts.#TrimWeatherAlertTitle(source.eventName) || target.description || source.phenomenon;
+            if (summary) target.phenomenon = summary;
+        }
         WeatherAlerts.#FillText(target, "token", source.token);
         const cancelled = WeatherAlerts.#IsCancelled(source);
         WeatherAlerts.#FillResponses(target, cancelled ? { ...source, responses: ["allClear"] } : source);
