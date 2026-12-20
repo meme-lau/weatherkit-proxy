@@ -50,7 +50,7 @@ test("Vercel v1 sends only region, normalized language and service credentials t
         if (request.url === page && requests.length === 2) return new Response(html, { headers: { "Content-Type": "text/html" } });
         return new Response("denied", { status: 403 });
     });
-    const headers = { Authorization: "Bearer PRIVATE_APPLE", Cookie: "PRIVATE_COOKIE", "User-Agent": "PRIVATE_DEVICE", "Accept-Language": "PRIVATE_LOCALE" };
+    const headers = { Referer: "https://PRIVATE_ORIGIN.example/", Authorization: "Bearer PRIVATE_APPLE", Cookie: "PRIVATE_COOKIE", "User-Agent": "PRIVATE_DEVICE", "Accept-Language": "PRIVATE_LOCALE" };
     const config = encodeConfigPayload(JSON.stringify({ API: { QWeather: { Token: "PRIVATE_TOKEN" } }, QWEATHER_PAGES_URL: "https://untrusted.example" }));
     const response = await GET(new Request(route.replace("/api/", "/p/" + config + "/api/") + "&QWEATHER_PAGES_URL=https://untrusted.example", { headers }));
     assert.deepEqual(
@@ -61,6 +61,7 @@ test("Vercel v1 sends only region, normalized language and service credentials t
     assert.equal(requests[0].redirect, "error");
     assert.equal(requests[1].redirect, "manual");
     assert.equal(requests[1].headers.has("authorization"), false);
+    for (const request of requests) assert.equal(request.headers.has("referer"), false);
     for (const r of requests) assert.doesNotMatch(JSON.stringify([...r.headers]), /PRIVATE_/);
     const [detail] = await response.json();
     assert.equal(detail.description, "强季风蓝色预警");

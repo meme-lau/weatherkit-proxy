@@ -115,10 +115,10 @@ test("QWeather 网页解析正文、等级与指南，并使用受控请求头",
     };
     try {
         const sourceUrl = "https://www.qweather.com/severe-weather/jianye-101190110.html?from=AppleWeatherService";
-        const weatherAlerts = await new QWeather({ country: "CN", language: "zh-CN" }, null).WeatherAlertWeb(sourceUrl, { "User-Agent": "WeatherKit/Test" });
+        const weatherAlerts = await new QWeather({ country: "CN", language: "zh-CN" }, null).WeatherAlertWeb(sourceUrl, { "User-Agent": "WeatherKit/Test", Referer: "https://private.example/path" });
         assert.equal(requested.url, sourceUrl);
         assert.equal(requested.headers.get("Accept"), "text/html,application/xhtml+xml");
-        assert.equal(requested.headers.get("Referer"), "https://www.qweather.com/");
+        assert.equal(requested.headers.has("Referer"), false);
         assert.equal(requested.headers.get("User-Agent"), "WeatherKit/Test");
         assert.ok(requested.signal instanceof AbortSignal, "网页请求应设置超时信号");
         assert.equal(weatherAlerts.detailsUrl, "https://weatherkit.apple.com/alertDetails/index.html?ids=jianye-101190110&lang=zh-CN&party=qweather");
