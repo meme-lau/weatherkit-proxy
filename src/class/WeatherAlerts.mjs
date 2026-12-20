@@ -134,6 +134,7 @@ export default class WeatherAlerts {
         WeatherAlerts.#FillTime(target, "expireTime", source.expireTime ?? source.eventEndTime);
         WeatherAlerts.#FillTime(target, "issuedTime", source.issuedTime ?? source.effectiveTime);
         WeatherAlerts.#FillDescription(target, source);
+        WeatherAlerts.#ExpandShortSummaries(target);
         WeatherAlerts.#FillText(target, "source", source.source);
         // WK2 exposes this field to WeatherKit clients as the concrete alert
         // summary. Keep the provider's CAP category for the v1 details JSON,
@@ -151,6 +152,19 @@ export default class WeatherAlerts {
         WeatherAlerts.#FillFlatBufferEnum(target, "certainty", source.certainty);
         WeatherAlerts.#FillFlatBufferEnum(target, "importance", source.importance || WeatherAlerts.#ImportanceFromSeverity(source.severity));
         WeatherAlerts.#FillFlatBufferEnum(target, "significance", source.significance);
+    }
+
+    // Apple may display the short phenomenon or a localized WK3 event text.
+    // Only expand a bare name of the matched event, never a bulletin or a different level.
+    static #ExpandShortSummaries(target) {
+        const title = target.description;
+        if (!WeatherAlerts.#HasAlertColor(title) || !/色(?:预警|預警)/u.test(title)) return;
+        const type = WeatherAlerts.#NormalizeAlertTypeText(title);
+        const isShort = value => type && typeof value === "string" && value.trim() === type;
+        if (isShort(target.phenomenon)) target.phenomenon = title;
+        if (Array.isArray(target.eventTexts)) {
+            target.eventTexts = target.eventTexts.map(entry => (/^zh(?:[-_]|$)/i.test(entry?.language) && isShort(entry?.message) ? { ...entry, message: title } : entry));
+        }
     }
 
     static #FillText(target, key, sourceValue) {

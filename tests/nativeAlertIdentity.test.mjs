@@ -31,48 +31,83 @@ function encode(version, product) {
 }
 
 for (const version of ["v2", "v3"]) {
-    test(`${version} 中山寒冷预警补全摘要并用同一 Apple ID 打开原生详情`, async t => {
-        const detailsUrl = "https://www.qweather.com/severe-weather/zhongshan-101281701.html?from=AppleWeatherService";
-        const time = Date.parse("2026-12-19T11:18:32+08:00") / 1000;
-        const original = {
-            ...alerts()[0],
-            description: "极端天气",
-            phenomenon: "寒冷",
-            source: "国家预警信息发布中心",
-            areaName: "中山市",
-            areaId: "442000",
-            issuedTime: time,
-            expireTime: time + 86400,
-            detailsUrl,
-        };
-        const source = encode(version, { metadata: { language: "zh-Hans-CN" }, alerts: [original] });
-        const page = `<h1 class="c-submenu__location">中山市</h1>
-            <div class="c-city-warning-events warning--orange">
-                <h3>中山市气象台发布寒冷橙色预警</h3>
-                <p>发布日期：2026-12-19T11:18+08:00</p>
-                <p class="warning-events__txt">【中山全市寒冷橙色预警】受强冷空气影响，20-21日我市平均气温将下降至10℃左右。</p>
-            </div><div class="c-city-warning-around"></div>`;
-        t.mock.method(globalThis, "fetch", async input => {
-            if (new URL(input).hostname === "weatherkit.apple.com") return new Response(source, { headers: { "content-type": "application/vnd.apple.flatbuffer" } });
-            assert.equal(String(input), detailsUrl);
-            return new Response(page, { headers: { "content-type": "text/html" } });
+    for (const [color, css, severity] of [
+        ["蓝", "blue", "MINOR"],
+        ["黄", "yellow", "MODERATE"],
+        ["橙", "orange", "SEVERE"],
+        ["红", "red", "EXTREME"],
+    ]) {
+        test(`${version} 中山寒冷${color}色预警补全摘要并用同一 Apple ID 打开原生详情`, async t => {
+            const detailsUrl = "https://www.qweather.com/severe-weather/zhongshan-101281701.html?from=AppleWeatherService";
+            const time = Date.parse("2026-12-19T11:18:32+08:00") / 1000;
+            const original = {
+                ...alerts()[0],
+                severity,
+                ...(version === "v3"
+                    ? {
+                          eventTexts: [
+                              { language: "zh-Hans", message: "寒冷" },
+                              { language: "en", message: "Cold" },
+                              { language: "zh", message: "寒冷，请注意保暖。" },
+                          ],
+                      }
+                    : {}),
+                description: "极端天气",
+                phenomenon: "寒冷",
+                source: "国家预警信息发布中心",
+                areaName: "中山市",
+                areaId: "442000",
+                issuedTime: time,
+                expireTime: time + 86400,
+                detailsUrl,
+            };
+            const source = encode(version, {
+                metadata: { language: "zh-Hans_CN" },
+                detailsUrl: detailsUrl.split("?")[0],
+                alerts: [original],
+            });
+            const page = `<h1 class="c-submenu__location">中山市</h1>
+                <div class="c-city-warning-events warning--${css}">
+                    <h3>中山市气象台发布寒冷${color}色预警</h3>
+                    <p>发布日期：2026-12-19T11:18+08:00</p>
+                    <p class="warning-events__txt">【中山全市寒冷${color}色预警】受强冷空气影响，20-21日我市平均气温将下降至10℃左右。</p>
+                </div><div class="c-city-warning-around"></div>`;
+            t.mock.method(globalThis, "fetch", async (input, init) => {
+                if (new URL(input).hostname === "weatherkit.apple.com") {
+                    const headers = new Headers(init.headers);
+                    if (headers.has("if-none-match") || headers.has("if-modified-since")) return new Response(null, { status: 304 });
+                    return new Response(source, { headers: { "content-type": "application/vnd.apple.flatbuffer" } });
+                }
+                assert.equal(String(input), detailsUrl);
+                return new Response(page, { headers: { "content-type": "text/html" } });
+            });
+            const response = await app.request(`https://proxy.example/p/${config}/api/${version}/weather/zh-Hans-CN/22.52/113.38?country=CN&dataSets=currentWeather&dataSets=weatherAlerts&timezone=Asia/Shanghai`, {
+                headers: { "If-None-Match": '"old"', "If-Modified-Since": "Sat, 19 Dec 2026 03:18:32 GMT" },
+            });
+            assert.equal(response.status, 200);
+            const buffer = new ByteBuffer(new Uint8Array(await response.arrayBuffer()));
+            const product = version === "v3" ? WeatherKit3.decodeProducts(buffer, ["weatherAlerts"]).products.weatherAlerts : WeatherKit2.decode(buffer, ["weatherAlerts"]).weatherAlerts;
+            const [summary] = product.alerts;
+            assert.equal(summary.description, `寒冷${color}色预警`);
+            for (const key of ["id", "source", "areaId", "issuedTime", "expireTime", "severity"]) assert.equal(summary[key], original[key]);
+            assert.equal(summary.phenomenon, summary.description);
+            if (version === "v3")
+                assert.deepEqual(
+                    summary.eventTexts.map(entry => entry.message),
+                    [summary.description, "Cold", "寒冷，请注意保暖。"],
+                );
+            assert.equal(summary.detailsUrl, product.detailsUrl);
+            const url = new URL(summary.detailsUrl);
+            assert.equal(url.searchParams.get("lang"), "zh-Hans-CN");
+            assert.equal(url.origin + url.pathname, "https://weatherkit.apple.com/alertDetails/index.html");
+            const details = await (await app.request(`https://proxy.example/p/${config}/api/v1/weatherAlerts?${url.searchParams}`)).json();
+            assert.equal(details.length, 1);
+            assert.equal(details[0].id, original.id);
+            assert.equal(details[0].areaId, original.areaId);
+            assert.equal(details[0].description, summary.description);
+            assert.ok(details[0].messages[0].text.includes(`中山全市寒冷${color}色预警`));
         });
-        const response = await app.request(`https://proxy.example/p/${config}/api/${version}/weather/zh-Hans-CN/22.52/113.38?country=CN&dataSets=weatherAlerts&timezone=Asia/Shanghai`);
-        const buffer = new ByteBuffer(new Uint8Array(await response.arrayBuffer()));
-        const product = version === "v3" ? WeatherKit3.decodeProducts(buffer, ["weatherAlerts"]).products.weatherAlerts : WeatherKit2.decode(buffer, ["weatherAlerts"]).weatherAlerts;
-        const [summary] = product.alerts;
-        assert.equal(summary.description, "寒冷橙色预警");
-        for (const key of ["id", "source", "phenomenon", "areaId", "issuedTime", "expireTime", "severity"]) assert.equal(summary[key], original[key]);
-        assert.equal(summary.detailsUrl, product.detailsUrl);
-        const url = new URL(summary.detailsUrl);
-        assert.equal(url.origin + url.pathname, "https://weatherkit.apple.com/alertDetails/index.html");
-        const details = await (await app.request(`https://proxy.example/p/${config}/api/v1/weatherAlerts?${url.searchParams}`)).json();
-        assert.equal(details.length, 1);
-        assert.equal(details[0].id, original.id);
-        assert.equal(details[0].areaId, original.areaId);
-        assert.equal(details[0].description, summary.description);
-        assert.match(details[0].messages[0].text, /中山全市寒冷橙色预警/);
-    });
+    }
 
     test(`${version} avoids combining different QWeather city pages`, async t => {
         const originals = alerts();

@@ -70,7 +70,7 @@ test("a concrete phenomenon disambiguates generic Apple titles without guessing 
     assert.equal(original.description, "极端天气");
     WeatherAlerts.mergeAlerts([original], [source(), cold]);
     assert.equal(original.description, "寒冷黄色预警");
-    assert.equal(original.phenomenon, "寒冷");
+    assert.equal(original.phenomenon, "寒冷黄色预警");
 });
 
 test("generic phenomenon and short Apple title are enriched together", () => {

@@ -615,19 +615,22 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
     const providerName = WeatherAlerts.ResolveProvider(Settings);
     if (!WeatherAlerts.CanUseProvider(Settings, providerName)) return weatherAlerts;
     // Some responses only carry the page URL on individual summaries.
-    const pageUrl = weatherAlerts.detailsUrl || weatherAlerts.alerts[0]?.detailsUrl;
-    const identifier = QWeather.ParseWeatherAlertPageURL(pageUrl);
+    const collectionRegion = QWeather.ParseWeatherAlertPageURL(weatherAlerts.detailsUrl);
+    const itemUrl = weatherAlerts.alerts[0]?.detailsUrl;
+    const pageUrl = !weatherAlerts.detailsUrl || weatherAlerts.detailsUrl === itemUrl?.split("?")[0] ? itemUrl : weatherAlerts.detailsUrl;
+    const identifier = collectionRegion || QWeather.ParseWeatherAlertPageURL(pageUrl);
     if (identifier) {
         for (const alert of weatherAlerts.alerts) {
             const region = QWeather.ParseWeatherAlertPageURL(alert?.detailsUrl);
-            if (!region && weatherAlerts.detailsUrl) continue;
+            if (!region && collectionRegion) continue;
             if (region !== identifier) {
                 Console.info("WeatherAlerts.enrich", { total: weatherAlerts.alerts.length, matched: 0, detailsConverted: false, reason: "inconsistent-pages" });
                 return weatherAlerts;
             }
         }
     }
-    const sourceAlerts = await enviroments.qWeather.WeatherAlertWeb(pageUrl, requestHeaders, weatherAlerts.metadata.language || parameters.language);
+    const language = (weatherAlerts.metadata.language || parameters.language || "zh-CN").trim().replaceAll("_", "-");
+    const sourceAlerts = await enviroments.qWeather.WeatherAlertWeb(pageUrl, requestHeaders, language);
     if (!Array.isArray(sourceAlerts?.alerts) || !sourceAlerts.alerts.length) {
         Console.info("WeatherAlerts.enrich", { total: weatherAlerts.alerts.length, matched: 0, detailsConverted: false, reason: identifier ? "empty-page" : "unsupported-page-url" });
         return weatherAlerts;
@@ -652,7 +655,7 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
     let detailsConverted = false;
     if (identifier && identity.matched === candidate.alerts.length) {
         try {
-            const detailsUrl = buildNativeAlertDetailsURL({ identifier, language: weatherAlerts.metadata.language || parameters.language || "zh-CN", timezone: parameters.timezone, alerts: candidate.alerts });
+            const detailsUrl = buildNativeAlertDetailsURL({ identifier, language, timezone: parameters.timezone, alerts: candidate.alerts });
             candidate.detailsUrl = detailsUrl;
             for (const alert of candidate.alerts) alert.detailsUrl = detailsUrl;
             detailsConverted = true;

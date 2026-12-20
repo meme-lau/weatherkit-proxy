@@ -233,6 +233,12 @@ async function handleWeatherRequest(c, queryArguments = {}) {
         const shouldReplace = Settings?.Weather?.Replace?.includes(parameters.country);
         const shouldPrefetch = dataSet => parameters.dataSets.includes(dataSet) && Settings.DataSets.includes(dataSet);
 
+        // A 304 would reuse the client's old QWeather link without running enrichment.
+        if (parameters.country === "CN" && shouldPrefetch("weatherAlerts") && WeatherAlerts.CanUseProvider(Settings) && /^\/api\/v[23]\/weather\//.test(url.pathname)) {
+            delete $request.headers["if-none-match"];
+            delete $request.headers["if-modified-since"];
+        }
+
         if (shouldReplace) {
             if (shouldPrefetch("currentWeather")) {
                 switch (Settings?.Weather?.Provider) {
