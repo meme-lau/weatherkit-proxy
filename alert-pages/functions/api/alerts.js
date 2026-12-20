@@ -24,7 +24,8 @@ app.get(ALERTS_PATH, async c => {
     try {
         const headers = { "User-Agent": "WeatherKit-Proxy/1.0 (+https://github.com/meme-lau/weatherkit-proxy)" };
         const result = await QWeather.ReadWeatherAlertPage(region, lang, headers, 4);
-        if (result?.error) c.header("X-Weather-Source-Error", result.error);
+        // A proxied custom domain may replace 502 bodies and headers with a generic CDN error.
+        if (result?.error) return c.text("Weather source unavailable", 424, { "X-Weather-Source-Error": result.error });
         if (!result?.alerts) return c.text("Weather source unavailable", 502);
         return HonoWorkerAdapter.writeResponse(c, {
             headers: { "Content-Type": "application/json; charset=utf-8" },

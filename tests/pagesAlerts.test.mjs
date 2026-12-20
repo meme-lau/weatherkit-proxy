@@ -146,7 +146,7 @@ test("Pages distinguishes a confirmed empty page from upstream rejection, challe
     assert.deepEqual((await empty.json()).alerts, []);
     for (respond of [() => new Response("PRIVATE_403", { status: 403 }), () => pageHTML("<html>PRIVATE_CHALLENGE</html>"), () => new Response("{}")]) {
         const result = await pages(request);
-        assert.equal(result.status, 502);
+        assert.equal(result.status, result.headers.has("X-Weather-Source-Error") ? 424 : 502);
         assert.doesNotMatch(await result.text(), /PRIVATE_/);
     }
     respond = () => {
@@ -229,7 +229,7 @@ test("Pages distinguishes Cloudflare challenges, plain 403 and other upstream er
         logs.length = 0;
         result = null;
         assert.deepEqual(await (await GET(new Request(route))).json(), []);
-        assert.equal(result.status, 502);
+        assert.equal(result.status, upstream.reason ? 424 : 502);
         assert.equal(result.headers.get("X-Weather-Source-Error"), upstream.reason);
         assert.doesNotMatch(result.body, /PRIVATE_/);
         const source = JSON.parse(logs.find(([tag]) => tag === "QWeather.FetchWeatherAlertPage")[1]);

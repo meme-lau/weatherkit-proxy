@@ -34,7 +34,7 @@ export default async function pagesAlerts(region, language, env) {
         });
         if (response.status !== 200 || !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? "")) {
             await response.body?.cancel();
-            const reason = response.status === 502 && response.headers.get("X-Weather-Source-Error");
+            const reason = response.status === 424 && response.headers.get("X-Weather-Source-Error");
             if (reason === "cloudflare-challenge" || reason === "upstream-forbidden") return fail(reason, response.status);
             return fail("invalid-response", response.status);
         }
