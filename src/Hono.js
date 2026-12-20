@@ -8,7 +8,7 @@ import { decodeConfigPayload } from "./function/configPayload.mjs";
 import configs, { renderClientConfig } from "./function/configs/index.mjs";
 import database from "./function/database.mjs";
 import { renderIndex } from "./function/indexPage.mjs";
-import { caiyunCityAlerts, isNativeAlertDetailsID, resolveNativeAlertDetails } from "./function/nativeAlertDetails.mjs";
+import { isNativeAlertDetailsID, resolveNativeAlertDetails } from "./function/nativeAlertDetails.mjs";
 import parseWeatherKitURL from "./function/parseWeatherKitURL.mjs";
 import { Response } from "./process/Response.mjs";
 import { fetch, merge, requestContext, set } from "./utils/index.mjs";
@@ -159,19 +159,16 @@ async function buildWeatherAlertsDetails(url, Settings, requestHeaders = {}) {
 
     const language = url.searchParams.get("lang")?.trim() || "zh-CN";
     const parameters = { country: url.searchParams.get("country")?.trim().toUpperCase() || "CN", language, version: "v1" };
-    const provider = new QWeather(parameters, Settings.API?.QWeather?.Token, Settings.API?.QWeather?.Host);
     if (nativeIdentifier) {
         try {
-            return await resolveNativeAlertDetails(identifier, language, async (region, locale, summary) => {
-                if (summary) return { alerts: await caiyunCityAlerts(region, locale, Settings).catch(() => []) };
-                return provider.WeatherAlertWeb(QWeather.BuildWeatherAlertPageURL(region, locale)?.toString(), requestHeaders);
-            });
+            return await resolveNativeAlertDetails(identifier, language, async (region, locale) => new QWeather({ ...parameters, language: locale }).WeatherAlertWeb(QWeather.BuildWeatherAlertPageURL(region, locale)?.toString(), requestHeaders));
         } catch {
             return [];
         }
     }
 
     const sourceUrl = QWeather.BuildWeatherAlertPageURL(identifier, language)?.toString();
+    const provider = new QWeather(parameters);
     const extracted = await provider.WeatherAlertWeb(sourceUrl, requestHeaders);
     const attributionUrl = QWeather.BuildWeatherAlertPageURL(identifier, language, false)?.toString();
 
@@ -225,9 +222,8 @@ async function handleWeatherRequest(c, queryArguments = {}) {
         // Settings.DataSets 只控制代理解析和注入哪些 FlatBuffer root slot。
         // Apple 的原始 dataSets 请求必须保持不变，避免把客户端最低数据需求误当成代理处理范围。
         const parameters = parseWeatherKitURL(url);
-        const includeAlerts = parameters.country === "CN" && parameters.dataSets.includes("weatherAlerts") && Settings.DataSets.includes("weatherAlerts") && WeatherAlerts.CanUseProvider(Settings);
         const enviroments = {
-            colorfulClouds: new ColorfulClouds({ ...parameters, includeAlerts }, Settings?.API?.ColorfulClouds?.Token || "Y2FpeXVuX25vdGlmeQ=="),
+            colorfulClouds: new ColorfulClouds(parameters, Settings?.API?.ColorfulClouds?.Token || "Y2FpeXVuX25vdGlmeQ=="),
             qWeather: new QWeather(parameters, Settings?.API?.QWeather?.Token, Settings?.API?.QWeather?.Host),
             country: parameters.country,
         };
@@ -236,12 +232,6 @@ async function handleWeatherRequest(c, queryArguments = {}) {
         const preFetched = {};
         const shouldReplace = Settings?.Weather?.Replace?.includes(parameters.country);
         const shouldPrefetch = dataSet => parameters.dataSets.includes(dataSet) && Settings.DataSets.includes(dataSet);
-
-        // A 304 would reuse the client's old QWeather link without running enrichment.
-        if (parameters.country === "CN" && shouldPrefetch("weatherAlerts") && WeatherAlerts.CanUseProvider(Settings) && /^\/api\/v[23]\/weather\//.test(url.pathname)) {
-            delete $request.headers["if-none-match"];
-            delete $request.headers["if-modified-since"];
-        }
 
         if (shouldReplace) {
             if (shouldPrefetch("currentWeather")) {

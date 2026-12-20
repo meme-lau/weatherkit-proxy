@@ -21,7 +21,6 @@ export default class ColorfulClouds {
         this.latitude = parameters.latitude;
         this.longitude = parameters.longitude;
         this.country = parameters.country;
-        this.includeAlerts = parameters.includeAlerts === true;
     }
 
     #cache = {
@@ -144,9 +143,8 @@ export default class ColorfulClouds {
 
         if (!this.#cache.realtimePromise) {
             const request = {
-                url: `${this.endpoint}/realtime?lang=${this.language}${this.includeAlerts ? "&alert=true" : ""}`,
+                url: `${this.endpoint}/realtime?lang=${this.language}`,
                 headers: this.headers,
-                ...(this.includeAlerts && this.version === "v1" ? { timeout: 4 } : {}),
             };
             this.#cache.realtimePromise = fetch(request)
                 .then(response => JSON.parse(response?.body ?? "{}"))
@@ -157,48 +155,14 @@ export default class ColorfulClouds {
                     throw Error(JSON.stringify(body ?? {}));
                 })
                 .catch(error => {
-                    Console.error("RealTime unavailable", error.name);
-                    if (!this.includeAlerts) this.#cache.realtimePromise = null;
+                    Console.error(`RealTime: ${error}`);
+                    this.#cache.realtimePromise = null;
                     return {};
                 });
         } else {
             Console.debug("✅ RealTime", "Using cache promise");
         }
         return this.#cache.realtimePromise;
-    }
-
-    // Caiyun v2.6 realtime alert.content, adapted from NSRingo/WeatherKit febf3c7.
-    async realtimeAlerts(cachedOnly = false) {
-        if (cachedOnly && !this.#cache.realtimePromise) return undefined;
-        if (!this.includeAlerts) return [];
-        const content = (await this.#RealTime()).result?.alert?.content;
-        if (!Array.isArray(content)) return [];
-        const levels = ["", "蓝", "黄", "橙", "红"];
-        const severity = { 蓝: "minor", 黄: "moderate", 橙: "severe", 红: "extreme" };
-        const alerts = [];
-        for (const item of content) {
-            const seconds = Number(item?.pubtimestamp);
-            if (!Number.isInteger(seconds) || seconds <= 0 || seconds > 0xffffffff) continue;
-            const issuedTime = new Date(seconds * 1000).toISOString();
-            const code = String(item.code ?? "").padStart(4, "0");
-            const level = /^\d{2}0[1-4]$/.test(code) ? levels[Number(code.slice(2))] : undefined;
-            let description = String(item.title ?? "").trim();
-            const color = description.match(/([蓝黄橙红])色预警/)?.[1];
-            if (!description || (level && color && level !== color)) continue;
-            if (!color && level && !description.includes("色预警")) description = description.replace(/预警/, `${level}色预警`);
-            if (!description.includes("色预警") || !(color || level)) continue;
-            alerts.push({
-                description,
-                issuedTime,
-                reportedAt: issuedTime,
-                severity: severity[color || level],
-                message: String(item.description || description),
-                source: String(item.source || "彩云天气"),
-                areaId: String(item.adcode || ""),
-                areaName: String(item.location || ""),
-            });
-        }
-        return alerts;
     }
 
     async Minutely() {

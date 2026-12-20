@@ -1,7 +1,7 @@
 /**
  * WeatherKit weather-alert helpers adapted from NSRingo/WeatherKit v3.2.2.
  *
- * QWeather's public page is primary, with city alerts on HTTP 403.
+ * QWeather's public severe-weather page is the only enrichment source.
  * WeatherKit keeps Apple's original alert data untouched.
  */
 import isWeatherAlertCancellationText from "../function/isWeatherAlertCancellationText.mjs";
@@ -16,7 +16,7 @@ export default class WeatherAlerts {
             case "WeatherKit":
                 return "WeatherKit";
             // Migrate configurations created before API alert providers were
-            // removed to the same web-first flow.
+            // removed without issuing another API request.
             case "ColorfulClouds":
             case "QWeather":
             case undefined:
@@ -28,7 +28,7 @@ export default class WeatherAlerts {
         }
     }
 
-    /** WeatherKit disables both web enrichment and its fallback. */
+    /** QWeather Web needs no API credential; WeatherKit disables enrichment. */
     static CanUseProvider(settings, providerName = WeatherAlerts.ResolveProvider(settings)) {
         return providerName === "QWeatherWeb";
     }
@@ -57,31 +57,10 @@ export default class WeatherAlerts {
         if (!Array.isArray(target) || !Array.isArray(source) || !target.length || !source.length) return target;
 
         const { matches } = matchWeatherAlerts(target, source);
-        return WeatherAlerts.applyMatches(target, matches);
-    }
-
-    static applyMatches(target, matches) {
         for (let index = 0; index < target.length; index++) {
             if (matches[index]) WeatherAlerts.#FillAlert(target[index], matches[index]);
         }
         return target;
-    }
-
-    static completeSummaryTitles(alerts) {
-        for (const alert of alerts) {
-            const current = alert.description?.trim();
-            const name = !current || WeatherAlerts.#IsGenericDescription(current) ? alert.phenomenon?.trim() : current;
-            if (!name || !/^\p{Script=Han}{1,32}$/u.test(name) || WeatherAlerts.#IsGenericDescription(name) || WeatherAlerts.#HasAlertColor(name)) continue;
-            const type = WeatherAlerts.#NormalizeAlertTypeText(name);
-            if (!type || type !== name.replace(/预警(?:信号)?$/, "")) continue;
-            // Use an explicit level from the same event only. CAP severity does
-            // not uniquely identify a Chinese warning colour.
-            const titles = [alert.phenomenon, ...(alert.eventTexts ?? []).map(entry => entry?.message)];
-            const leveled = titles.find(value => WeatherAlerts.#HasAlertColor(value) && WeatherAlerts.#NormalizeAlertTypeText(value) === type);
-            alert.description = leveled || `${type}预警`;
-            if (alert.phenomenon === name || WeatherAlerts.#IsGenericDescription(alert.phenomenon)) alert.phenomenon = alert.description;
-            WeatherAlerts.#ExpandShortSummaries(alert);
-        }
     }
 
     /** Build the JSON array consumed by Apple's /api/v1/weatherAlerts page. */
@@ -151,16 +130,12 @@ export default class WeatherAlerts {
         WeatherAlerts.#FillTime(target, "expireTime", source.expireTime ?? source.eventEndTime);
         WeatherAlerts.#FillTime(target, "issuedTime", source.issuedTime ?? source.effectiveTime);
         WeatherAlerts.#FillDescription(target, source);
-        WeatherAlerts.#ExpandShortSummaries(target);
         WeatherAlerts.#FillText(target, "source", source.source);
         // WK2 exposes this field to WeatherKit clients as the concrete alert
         // summary. Keep the provider's CAP category for the v1 details JSON,
         // but do not replace a missing Apple summary with a generic value such
         // as "Met"; WeatherKit clients consume this as the event summary.
-        if (!String(target.phenomenon ?? "").trim() || WeatherAlerts.#IsGenericDescription(target.phenomenon)) {
-            const summary = WeatherAlerts.#TrimWeatherAlertTitle(source.eventName) || target.description || source.phenomenon;
-            if (summary) target.phenomenon = summary;
-        }
+        WeatherAlerts.#FillEnum(target, "phenomenon", source.eventName || source.phenomenon);
         WeatherAlerts.#FillText(target, "token", source.token);
         const cancelled = WeatherAlerts.#IsCancelled(source);
         WeatherAlerts.#FillResponses(target, cancelled ? { ...source, responses: ["allClear"] } : source);
@@ -169,19 +144,6 @@ export default class WeatherAlerts {
         WeatherAlerts.#FillFlatBufferEnum(target, "certainty", source.certainty);
         WeatherAlerts.#FillFlatBufferEnum(target, "importance", source.importance || WeatherAlerts.#ImportanceFromSeverity(source.severity));
         WeatherAlerts.#FillFlatBufferEnum(target, "significance", source.significance);
-    }
-
-    // Apple may display the short phenomenon or a localized WK3 event text.
-    // Only expand a bare name of the matched event, never a bulletin or a different level.
-    static #ExpandShortSummaries(target) {
-        const title = target.description;
-        if (!WeatherAlerts.#HasAlertColor(title) || !/色(?:预警|預警)/u.test(title)) return;
-        const type = WeatherAlerts.#NormalizeAlertTypeText(title);
-        const isShort = value => type && typeof value === "string" && value.trim() === type;
-        if (isShort(target.phenomenon)) target.phenomenon = title;
-        if (Array.isArray(target.eventTexts)) {
-            target.eventTexts = target.eventTexts.map(entry => (/^zh(?:[-_]|$)/i.test(entry?.language) && isShort(entry?.message) ? { ...entry, message: title } : entry));
-        }
     }
 
     static #FillText(target, key, sourceValue) {

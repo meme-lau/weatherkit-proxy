@@ -10,7 +10,6 @@ export const QWEATHER_ALERT_TIMEOUT_SECONDS = 10;
 
 export default class QWeather {
     static #MaximumWeatherAlertPageSize = 2 * 1024 * 1024;
-    static #alertCities = {};
 
     constructor(parameters, token, host = "api.qweather.com") {
         this.Name = "QWeather";
@@ -82,7 +81,7 @@ export default class QWeather {
         },
     };
 
-    static async GetLocationsGrid(qweatherCache, setCache, timeout) {
+    static async GetLocationsGrid(qweatherCache, setCache) {
         Console.debug("☑️ GetLocationsGrid");
         const locationsGrid = qweatherCache?.locationsGrid;
         // cache within 30 days
@@ -94,7 +93,6 @@ export default class QWeather {
         Console.info("⚠️ GetLocationsGrid", "Cache not found or stale, fetching...");
         try {
             const response = await fetch({
-                timeout,
                 headers: locationsGrid?.etag ? { "If-None-Match": locationsGrid?.etag } : undefined,
                 url: "https://raw.githubusercontent.com/NSRingo/QWeather-Location-Grid/refs/heads/main/data/qweather-china-city-list-grid.json",
             });
@@ -105,7 +103,6 @@ export default class QWeather {
                 return locationsGrid.data;
             }
 
-            if (!response.ok) return locationsGrid?.data || null;
             const newLocationsGrid = JSON.parse(response.body);
             const etag = typeof response.headers?.get === "function" ? response.headers.get("ETag") : response.headers?.etag || response.headers?.ETag;
             setCache({
@@ -269,8 +266,6 @@ export default class QWeather {
                 ...(parsedHeadline.eventName ? { eventName: parsedHeadline.eventName } : {}),
                 guidelines,
                 issuedTime: issueDate.toISOString(),
-                // Do not treat the seconds added by toISOString() as observed.
-                ...(/T\d{2}:\d{2}(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalizedIssueText) ? { issuedTimePrecision: "minute" } : {}),
                 message,
                 reportedAt: issueDate.toISOString(),
                 ...(cancelled ? { responses: ["allClear"] } : {}),
@@ -312,7 +307,7 @@ export default class QWeather {
         Console.info("QWeather.FetchWeatherAlertPage", `status: ${sourceResponse.statusCode ?? sourceResponse.status}`, `contentType: ${contentType || "undefined"}`);
         if (sourceResponse.ok === false) {
             Console.warn("QWeather.FetchWeatherAlertPage", `upstreamStatus: ${sourceResponse.statusCode ?? sourceResponse.status}`);
-            return { alerts: [], areaName: "", source: "QWeather", upstreamStatus: sourceResponse.statusCode ?? sourceResponse.status };
+            return { alerts: [], areaName: "", source: "QWeather" };
         }
         if (!contentType.toLowerCase().includes("text/html")) {
             Console.warn("QWeather.FetchWeatherAlertPage", `unexpectedContentType: ${contentType || "undefined"}`);
@@ -330,7 +325,7 @@ export default class QWeather {
             ...extracted,
             alerts: extracted.alerts.map(alert => ({
                 ...alert,
-                ...(areaId && !alert.areaId ? { areaId, areaIdFromPage: true } : {}),
+                ...(areaId && !alert.areaId ? { areaId } : {}),
                 ...(extracted.areaName && !alert.areaName ? { areaName: extracted.areaName } : {}),
             })),
         };
@@ -369,74 +364,6 @@ export default class QWeather {
         return metadata;
     }
 
-    // Both the summary and a later click can resolve the same public city ID.
-    // Never put a device location or an API key in Apple's details URL.
-    static async alertCity(identifier, language) {
-        const id = identifier.match(/-(101\d{6})$/)?.[1];
-        if (!id || !/^zh(?:-|$)/i.test(language)) return;
-        const grid = await QWeather.GetLocationsGrid(
-            QWeather.#alertCities,
-            cache => {
-                QWeather.#alertCities = cache;
-            },
-            3,
-        );
-        const city = Object.values(grid?.grid ?? {})
-            .flat()
-            .find(item => item?.id === id && item.iso === "CN");
-        if (!Number.isFinite(city?.latitude) || !Number.isFinite(city?.longitude)) {
-            Console.warn("WeatherAlerts.cityFallback", { reason: "city-unavailable" });
-            return;
-        }
-        return city;
-    }
-
-    async #cityAlerts(identifier, language) {
-        const city = await QWeather.alertCity(identifier, language);
-        if (!city) return;
-        const id = city.id;
-        const response = await fetch({
-            url: `${this.endpoint}/weatheralert/v1/current/${city.latitude}/${city.longitude}?lang=zh-hans`,
-            headers: { ...this.headers, Accept: "application/json" },
-            timeout: 4,
-        });
-        if (!response.ok || !response.body?.trim().startsWith("{")) {
-            Console.warn("WeatherAlerts.cityFallback", { status: response.status, reason: "api-unavailable" });
-            return;
-        }
-        const body = JSON.parse(response.body);
-        const alerts = [];
-        for (const item of Array.isArray(body?.alerts) ? body.alerts : []) {
-            const time = Date.parse(item?.issuedTime);
-            const headline = typeof item?.headline === "string" && item.headline.trim();
-            const message = typeof item?.description === "string" && item.description.trim();
-            if (!Number.isFinite(time) || !headline || !message) continue;
-            const { eventName, source } = QWeather.#ParseWeatherAlertPageHeadline(headline);
-            const color = QWeather.#NormalizeWeatherAlertColor(item.color, headline);
-            const severity = QWeather.#WeatherAlertSeverityFromColor(color);
-            if (severity === "unknown" || (item.severity && String(item.severity).toLowerCase() !== severity)) continue;
-            const cancelled = /^cancel(?:led|ed)?$/i.test(item.messageType?.code ?? item.messageType) || isWeatherAlertCancellationText(headline, message);
-            const issuedTime = new Date(time).toISOString();
-            alerts.push({
-                description: headline,
-                eventName,
-                message,
-                source: item.senderName || source || "QWeather",
-                areaId: id,
-                areaIdFromPage: true,
-                areaName: item.areaName || city.name,
-                issuedTime,
-                ...(/T\d{2}:\d{2}(?:Z|[+-]\d{2}:?\d{2})$/i.test(item.issuedTime) ? { issuedTimePrecision: "minute" } : {}),
-                reportedAt: issuedTime,
-                severity,
-                urgency: cancelled ? "past" : QWeather.#WeatherAlertUrgencyFromColor(color),
-                guidelines: typeof item.instruction === "string" ? item.instruction.split(/\r?\n/).filter(Boolean) : [],
-            });
-        }
-        Console.info("WeatherAlerts.cityFallback", { status: response.status, count: alerts.length });
-        return { alerts, areaName: city.name, source: "QWeather" };
-    }
-
     /** Fetch a QWeather page referenced by Apple and normalize its alert data. */
     async WeatherAlertWeb(url, requestHeaders = {}, language = this.weatherKitLanguage) {
         Console.debug("☑️ WeatherAlertWeb");
@@ -456,10 +383,10 @@ export default class QWeather {
             identifier,
         };
         try {
-            const page = await QWeather.FetchWeatherAlertPage(identifier, weatherKitLanguage, requestHeaders);
-            if (page.upstreamStatus !== 403) return { ...failedWeatherAlerts, ...page };
-            const fallback = await this.#cityAlerts(identifier, weatherKitLanguage).catch(() => undefined);
-            return { ...failedWeatherAlerts, ...(fallback?.alerts?.length ? fallback : page) };
+            return {
+                ...failedWeatherAlerts,
+                ...(await QWeather.FetchWeatherAlertPage(identifier, weatherKitLanguage, requestHeaders)),
+            };
         } catch (error) {
             const reason = error?.cause?.code || error?.cause?.message || error?.message || String(error);
             Console.warn("WeatherAlertWeb", `unavailable: ${reason}`);

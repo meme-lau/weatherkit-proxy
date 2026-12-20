@@ -55,14 +55,7 @@ export default function parseWeatherKitURL(url = new URL($request.url)) {
         timezone,
         country,
         countrySource,
-        dataSets: [
-            ...new Set(
-                (url?.searchParams?.getAll("dataSets") ?? [])
-                    .flatMap(value => value.split(","))
-                    .map(name => name.trim())
-                    .filter(Boolean),
-            ),
-        ],
+        dataSets: url?.searchParams?.get("dataSets")?.split(",") || [],
     };
     Console.info("✅ parseWeatherKitURL", `🟧version: ${result.version} 🟧language: ${result.language} 🟧country: ${result.country}`, `🟧latitude: ${result.latitude} 🟧longitude: ${result.longitude}`);
     return result;
