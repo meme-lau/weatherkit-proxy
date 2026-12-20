@@ -161,7 +161,7 @@ async function buildWeatherAlertsDetails(url, Settings, requestHeaders = {}) {
     const parameters = { country: url.searchParams.get("country")?.trim().toUpperCase() || "CN", language, version: "v1" };
     if (nativeIdentifier) {
         try {
-            return await resolveNativeAlertDetails(identifier, language, async (region, locale) => new QWeather({ ...parameters, language: locale }).WeatherAlertWeb(QWeather.BuildWeatherAlertPageURL(region, locale)?.toString(), requestHeaders));
+            return await resolveNativeAlertDetails(identifier, language, (region, locale, acceptAlerts) => QWeather.FetchWeatherAlertPage(region, locale, requestHeaders, acceptAlerts));
         } catch {
             return [];
         }

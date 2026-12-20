@@ -88,7 +88,7 @@ function parse(ids) {
 export async function resolveNativeAlertDetails(ids, language, fetchAlerts) {
     const payload = parse(ids);
     languageTag(language);
-    const extracted = await fetchAlerts(payload.region, language);
+    const extracted = await fetchAlerts(payload.region, language, alerts => matchWeatherAlerts(payload.alerts, alerts).matched === payload.alerts.length);
     const { matches, matched } = matchWeatherAlerts(payload.alerts, Array.isArray(extracted?.alerts) ? extracted.alerts : []);
     if (matched !== payload.alerts.length) throw new Error("Missing or ambiguous alert identity");
     const country = /-101\d{6}$/.test(payload.region) ? "CN" : "";

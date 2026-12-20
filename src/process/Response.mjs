@@ -610,7 +610,8 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
 
     const providerName = WeatherAlerts.ResolveProvider(Settings);
     if (!WeatherAlerts.CanUseProvider(Settings, providerName)) return weatherAlerts;
-    const sourceAlerts = await enviroments.qWeather.WeatherAlertWeb(weatherAlerts.detailsUrl, requestHeaders, weatherAlerts.metadata.language || parameters.language);
+    const hasMatch = alerts => matchWeatherAlerts(weatherAlerts.alerts, alerts).matched > 0;
+    const sourceAlerts = await enviroments.qWeather.WeatherAlertWeb(weatherAlerts.detailsUrl, requestHeaders, weatherAlerts.metadata.language || parameters.language, hasMatch);
     if (!Array.isArray(sourceAlerts?.alerts) || !sourceAlerts.alerts.length) return weatherAlerts;
     const identity = matchWeatherAlerts(weatherAlerts.alerts, sourceAlerts.alerts);
     const reasons = Object.fromEntries([...new Set(identity.reasons)].map(reason => [reason, identity.reasons.filter(value => value === reason).length]));

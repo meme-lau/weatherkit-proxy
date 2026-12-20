@@ -33,9 +33,10 @@ export async function fetch(resource, options = {}) {
     delete fetchOptions.headers?.["content-length"];
 
     let timeoutId;
+    if (resource.signal) fetchOptions.signal = resource.signal;
     if (timeout) {
         const controller = new AbortController();
-        fetchOptions.signal = controller.signal;
+        fetchOptions.signal = resource.signal ? AbortSignal.any([resource.signal, controller.signal]) : controller.signal;
         const ms = timeout > 500 ? timeout : timeout * 1000;
         timeoutId = setTimeout(() => controller.abort(), ms);
     }

@@ -9,6 +9,7 @@ import Weather from "./Weather.mjs";
 // Public fallback used by NSRingo/WeatherKit v3.2.0. A user-supplied Key always wins.
 export const QWEATHER_PUBLIC_TOKEN = "bdd98ec1d87747f3a2e8b1741a5af796";
 export const QWEATHER_ALERT_TIMEOUT_SECONDS = 10;
+const ALERT_RACE_TIMEOUT_MS = 4000;
 
 // Distinguish request profiles without recording device versions or arbitrary header values.
 function alertAgentFamily(agent) {
@@ -294,25 +295,49 @@ export default class QWeather {
     }
 
     /** Fetch and extract a QWeather severe-weather page. */
-    static async FetchWeatherAlertPage(identifier, language = "zh-CN", requestHeaders = {}) {
+    static async FetchWeatherAlertPage(identifier, language = "zh-CN", requestHeaders = {}, acceptAlerts = undefined) {
         const empty = { alerts: [], areaName: "", source: "QWeather" };
         if (!QWeather.IsWeatherAlertPageIdentifier(identifier)) return empty;
         const env = globalThis.process?.env;
         if (env?.QWEATHER_PAGES_URL?.trim()) {
             return (await pagesAlerts(identifier, language, env)) ?? empty;
         }
-        const start = Date.now();
-        const result = await QWeather.ReadWeatherAlertPage(identifier, language, requestHeaders);
-        if (env?.QWEATHER_IRINGO_FALLBACK === "1" && (result?.error === "cloudflare-challenge" || result?.error === "upstream-forbidden")) {
-            const remainingMs = QWEATHER_ALERT_TIMEOUT_SECONDS * 1000 - (Date.now() - start);
-            const attribution = QWeather.BuildWeatherAlertPageURL(identifier, language, false);
-            return (await iringoAlerts(identifier, language, attribution.href, remainingMs)) ?? empty;
+        if (env?.QWEATHER_IRINGO_FALLBACK === "1") {
+            return (await QWeather.#raceAlertSources(identifier, language, requestHeaders, acceptAlerts)) ?? empty;
         }
+        const result = await QWeather.ReadWeatherAlertPage(identifier, language, requestHeaders);
         return result?.alerts ? result : empty;
     }
 
+    static async #raceAlertSources(identifier, language, requestHeaders, acceptAlerts) {
+        const start = Date.now();
+        const direct = new AbortController();
+        const relay = new AbortController();
+        const attribution = QWeather.BuildWeatherAlertPageURL(identifier, language, false);
+        const candidate = async (winner, request) => {
+            const result = await request;
+            if (!result?.alerts?.length || (acceptAlerts && !acceptAlerts(result.alerts))) throw new Error("No matching alerts");
+            return { winner, result };
+        };
+
+        // Bound the whole race, including response bodies and cache reads that may ignore abort.
+        let timer;
+        const deadline = new Promise(resolve => {
+            timer = setTimeout(() => resolve({ winner: "timeout" }), ALERT_RACE_TIMEOUT_MS);
+        });
+        const page = QWeather.ReadWeatherAlertPage(identifier, language, requestHeaders, 0, direct.signal);
+        const feed = iringoAlerts(identifier, language, attribution.href, relay.signal);
+        const first = Promise.any([candidate("QWeather", page), candidate("iRingo", feed)]).catch(() => ({ winner: "none" }));
+        const { winner, result } = await Promise.race([first, deadline]);
+        clearTimeout(timer);
+        if (winner !== "QWeather") direct.abort();
+        if (winner !== "iRingo") relay.abort();
+        Console.info("WeatherAlerts.race", { winner, elapsedMs: Date.now() - start });
+        return result;
+    }
+
     // Pages always reads the public site directly, even if relay settings are present.
-    static async ReadWeatherAlertPage(identifier, language, requestHeaders = {}, timeout = QWEATHER_ALERT_TIMEOUT_SECONDS) {
+    static async ReadWeatherAlertPage(identifier, language, requestHeaders = {}, timeout = QWEATHER_ALERT_TIMEOUT_SECONDS, signal = undefined) {
         const sourceUrl = QWeather.BuildWeatherAlertPageURL(identifier, language);
         if (!sourceUrl) return;
 
@@ -331,6 +356,7 @@ export default class QWeather {
             url: sourceUrl.toString(),
             headers: sourceHeaders,
             timeout,
+            signal,
             redirect: "manual",
         });
         const contentType = (typeof sourceResponse.headers?.get === "function" ? sourceResponse.headers.get("Content-Type") : undefined) ?? sourceResponse.headers?.["content-type"] ?? sourceResponse.headers?.["Content-Type"] ?? "";
@@ -402,7 +428,7 @@ export default class QWeather {
     }
 
     /** Fetch a QWeather page referenced by Apple and normalize its alert data. */
-    async WeatherAlertWeb(url, requestHeaders = {}, language = this.weatherKitLanguage) {
+    async WeatherAlertWeb(url, requestHeaders = {}, language = this.weatherKitLanguage, acceptAlerts = undefined) {
         Console.debug("☑️ WeatherAlertWeb");
         const identifier = QWeather.ParseWeatherAlertPageURL(url);
         if (!identifier) {
@@ -422,7 +448,7 @@ export default class QWeather {
         try {
             return {
                 ...failedWeatherAlerts,
-                ...(await QWeather.FetchWeatherAlertPage(identifier, weatherKitLanguage, requestHeaders)),
+                ...(await QWeather.FetchWeatherAlertPage(identifier, weatherKitLanguage, requestHeaders, acceptAlerts)),
             };
         } catch (error) {
             const outcome = error?.name === "AbortError" ? "timeout" : error instanceof RangeError ? "invalid-page" : "unavailable";

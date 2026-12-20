@@ -12,6 +12,13 @@ const page = QWeather.BuildWeatherAlertPageURL(region).href;
 const query = "/api/v1/weatherAlerts?lang=zh-CN&ids=shenzhen-101280601&country=CN";
 const endpoint = "https://weatherkit.pages.dev" + query;
 const proxy = "https://proxy.example";
+const html = (issued = "2026-12-19T17:08+08:00") =>
+    new Response(
+        `<h1 class="c-submenu__location">深圳市</h1>
+<div class="c-city-warning-events warning--blue"><h3>深圳市气象台发布强季风蓝色预警</h3>
+<p>发布日期：${issued}</p><p class="warning-events__txt">和风公告</p></div>`,
+        { headers: { "Content-Type": "text/html" } },
+    );
 const bulletin = {
     areaId: "101280601",
     areaName: "深圳市",
@@ -49,7 +56,7 @@ function setup(t) {
         const req = new Request(url, options);
         if (req.url.startsWith("https://weatherkit.apple.com/") && state.apple) return new Response(state.apple, { headers: { "Content-Type": "application/vnd.apple.flatbuffer" } });
         state.calls.push(req);
-        return req.url.startsWith("https://www.qweather.com/") ? state.primary() : state.fallback();
+        return req.url.startsWith("https://www.qweather.com/") ? state.primary(req) : state.fallback(req);
     });
     return state;
 }
@@ -81,17 +88,89 @@ test("direct 403 uses the public city endpoint once and forwards no caller heade
     assert.ok(state.logs.some(([tag, data]) => tag === "WeatherAlerts.iRingo" && JSON.parse(data).count === 1));
 });
 
-test("normal pages, empty pages, non-403 failures, disabled fallback and private relay never call iRingo", async t => {
+for (const winner of ["QWeather", "iRingo"]) {
+    test(`${winner} can finish while the other request is pending and cancels it`, async t => {
+        const state = setup(t);
+        const direct = Promise.withResolvers();
+        const publicFeed = Promise.withResolvers();
+        state.primary = () => direct.promise;
+        state.fallback = () => publicFeed.promise;
+        const pending = details();
+        await new Promise(setImmediate);
+        assert.deepEqual(
+            state.calls.map(r => r.url),
+            [page, endpoint],
+        );
+        const [fast, slow] = winner === "QWeather" ? state.calls : [...state.calls].reverse();
+        const loser = winner === "QWeather" ? publicFeed : direct;
+        slow.signal.addEventListener("abort", () => loser.reject(slow.signal.reason), { once: true });
+        if (winner === "QWeather") direct.resolve(html());
+        else publicFeed.resolve(Response.json([bulletin]));
+        await new Promise(setImmediate);
+        assert.equal(slow.signal.aborted, true);
+        assert.equal(fast.signal.aborted, false);
+        const [row] = await pending;
+        assert.equal(row.messages[0].text, winner === "QWeather" ? "和风公告" : "测试公告");
+        assert.doesNotMatch(JSON.stringify(state.logs), /timeout|unavailable/);
+        assert.ok(state.logs.some(([tag, data]) => tag === "WeatherAlerts.race" && JSON.parse(data).winner === winner));
+    });
+}
+
+test("the shared four-second deadline cancels both stalled sources and returns an empty result", async t => {
     const state = setup(t);
-    for (const status of [200, 401, 429, 503]) {
-        state.primary = () => new Response("<h3>暂无预警</h3>", { status, headers: { "Content-Type": "text/html" } });
-        await details();
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const stalled = req => new Promise((_, reject) => req.signal.addEventListener("abort", () => reject(req.signal.reason), { once: true }));
+    state.primary = stalled;
+    state.fallback = stalled;
+    const pending = details();
+    await new Promise(setImmediate);
+    t.mock.timers.tick(3999);
+    assert.equal(state.calls.length, 2);
+    assert.ok(state.calls.every(req => !req.signal.aborted));
+    t.mock.timers.tick(1);
+    assert.deepEqual(await pending, []);
+    assert.ok(state.calls.every(req => req.signal.aborted));
+});
+
+test("fast empty pages, HTTP failures and timeouts cannot mask a valid iRingo result", async t => {
+    const state = setup(t);
+    state.fallback = async () => {
+        await new Promise(setImmediate);
+        return Response.json([bulletin]);
+    };
+    for (const status of [200, 401, 429, 503, "timeout"]) {
+        state.primary = () => {
+            if (status === "timeout") throw new DOMException("PRIVATE", "AbortError");
+            return new Response("<h3>暂无预警</h3>", { status, headers: { "Content-Type": "text/html" } });
+        };
+        const [row] = await details();
+        assert.equal(row?.description, bulletin.description);
         assert.deepEqual(
             state.calls.splice(0).map(r => r.url),
-            [page],
+            [page, endpoint],
         );
     }
-    state.primary = () => new Response("denied", { status: 403 });
+});
+
+test("empty or invalid iRingo data cannot mask a slower QWeather page", async t => {
+    const state = setup(t);
+    state.primary = async () => {
+        await new Promise(setImmediate);
+        return html();
+    };
+    for (const rows of [[], [{ ...bulletin, areaId: "101000000" }]]) {
+        state.fallback = () => Response.json(rows);
+        const [row] = await details();
+        assert.equal(row.messages[0].text, "和风公告");
+        assert.deepEqual(
+            state.calls.splice(0).map(r => r.url),
+            [page, endpoint],
+        );
+    }
+});
+
+test("disabled public access and private relay never call iRingo", async t => {
+    const state = setup(t);
     delete process.env.QWEATHER_IRINGO_FALLBACK;
     await details(query + "&QWEATHER_IRINGO_FALLBACK=1");
     assert.deepEqual(
@@ -111,7 +190,7 @@ test("normal pages, empty pages, non-403 failures, disabled fallback and private
     assert.equal(state.calls.length, 0);
 });
 
-test("public fallback normalizes language and rejects reserved event locators", async t => {
+test("public feed normalizes language and rejects reserved event locators", async t => {
     const state = setup(t);
     state.fallback = () => Response.json([]);
     await details(query.replace("zh-CN", "en-US-x-PRIVATE"));
@@ -152,7 +231,7 @@ test("untrusted responses and timeouts cannot become local alerts or initiate re
 });
 
 for (const version of ["v2", "v3"]) {
-    test(version + " fallback keeps the Apple UUID, rechecks details and preserves ambiguous or unavailable summaries", async t => {
+    test(`${version} race keeps the Apple UUID, rechecks details and preserves ambiguous or unavailable summaries`, async t => {
         const state = setup(t);
         const id = "00000000-0000-4000-8000-000000000123";
         state.apple = appleAlert(version, { page, issued: bulletin.issuedTime, id });
@@ -176,5 +255,22 @@ for (const version of ["v2", "v3"]) {
             assert.deepEqual(await summary(), state.apple);
             assert.deepEqual(await read(), []);
         }
+
+        // A fast, valid page for the same city may describe a different event.
+        state.primary = () => html("2026-12-19T17:09+08:00");
+        state.fallback = async () => {
+            await new Promise(setImmediate);
+            return Response.json([bulletin]);
+        };
+        assert.notDeepEqual(await summary(), state.apple);
+        assert.equal((await read())[0]?.id, id);
+
+        state.primary = async () => {
+            await new Promise(setImmediate);
+            return html();
+        };
+        state.fallback = () => Response.json([bulletin, bulletin]);
+        assert.notDeepEqual(await summary(), state.apple);
+        assert.equal((await read())[0]?.messages[0].text, "和风公告");
     });
 }

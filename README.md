@@ -97,13 +97,14 @@ npm run deploy:vercel
 
 ---
 
-## 可选部署 · 和风返回 403 时向 iRingo 补查
+## 可选部署 · 并发查询和风与 iRingo 预警
 
-Vercel 直连和风预警网页时，可在服务器设置 `QWEATHER_IRINGO_FALLBACK=1` 并重新部署。默认关闭。启用后，仅在和风网页返回 HTTP 403 时向 [iRingo 的公共 Pages 服务](https://github.com/NSRingo/WeatherKit/blob/febf3c753ad518cc61610e6be554e1f51d2f965f/modules/iRingo.WeatherKit.Rewrite.srmodule#L8-L9) 请求一次 `/api/v1/weatherAlerts`。和风正常返回、没有预警、超时、限流或其他 HTTP 错误均不触发补查。客户端设为 `WeatherKit` 可关闭预警补全。
+在 Vercel 设置 `QWEATHER_IRINGO_FALLBACK=1` 并重新部署后，代理同时请求和风预警网页和 [iRingo 的公共 Pages 服务](https://github.com/NSRingo/WeatherKit/blob/febf3c753ad518cc61610e6be554e1f51d2f965f/modules/iRingo.WeatherKit.Rewrite.srmodule#L8-L9)，采用第一份可用结果并取消另一路。**升级前已启用此开关的部署也会切换到并发模式，每次查询都会联系公共服务，无需等待和风返回 403。** 默认关闭，删除该变量并重新部署即可恢复仅查询和风。客户端设为 `WeatherKit` 可关闭预警补全。
 
 - 公开服务会收到城市标识、归一化语言和根据地区编号确定的国家代码。代理只设置 JSON 接收头，不转发设备坐标、Apple 授权、Cookie、客户端配置、事件 ID 或自建服务密钥。运行平台可能附加网络和请求追踪信息。
-- 公共请求最多等待 4 秒，受原 10 秒总预算限制。仅接受与城市和和风来源网址相符的 JSON，拒绝跳转。摘要和详情都用原有的事件匹配逻辑。没有唯一匹配时保留原摘要和链接，详情不返回其他事件。
-- 可在 Vercel 日志中按请求编号核对 `QWeather.FetchWeatherAlertPage` 的 403 和 `WeatherAlerts.iRingo` 的条数。若客户端接口返回 200 空列表，仍需结合日志判断上游是否成功。删除开关并重新部署即可关闭。
+- 两路共用 4 秒上限，各请求一次。错误、空列表或无法匹配原事件时，继续等待另一路。公共服务仅接受与城市和和风来源网址相符的 JSON，拒绝跳转。两路都不可用时保留 Apple 原摘要和链接，原生详情为空。
+- v2/v3 摘要只补全能唯一匹配的事件，全部匹配时才改写详情链接。打开原生详情时重新并发查询，必须匹配全部原事件并沿用 Apple 事件 ID。普通天气、空气质量和降水不受影响。
+- 在 Vercel 日志中检索 `WeatherAlerts.race`，查看耗时 `elapsedMs` 和结果 `winner`。`QWeather` 或 `iRingo` 表示采用的数据源，`none` 表示两路都没有可用结果，`timeout` 表示达到时间上限。
 - 如设置了 `QWEATHER_PAGES_URL`，则只走下方的自建服务，不会调用公共端点。请勿把公共服务地址设为自建服务地址。
 
 ## 可选部署 · Vercel 通过自建 Pages 查询预警
@@ -143,7 +144,7 @@ npm run deploy:alerts -- --branch main
 - 访问 `/api/alerts?region=shenzhen-101280601&lang=zh-CN` 必须发送 `Authorization: Bearer <共享密钥>`。缺少凭据返回 401，服务密钥未配置返回 503。网页确认无预警时返回 200 和空列表，和风返回 403 时中转返回 424，其他上游错误或无法识别网页返回 502，抓取超时返回 504。
 - 开启后，Vercel 直接查询 Pages，最多等待 5 秒。Pages 请求和风最多等待 4 秒。Vercel 日志可检索 `WeatherAlerts.pages`，Pages 日志可检索 `QWeather.FetchWeatherAlertPage`。失败时保留 Apple 原摘要，详情请求只展示仍可匹配的原事件，不重试第三方数据源。
 - 验收时需要用同一条仍在生效的预警测试 Vercel 正式部署和用户域名。仅预览成功或接口返回 200 空列表均不能证明补全正常。若上游返回 403，Pages 和 Vercel 会区分带 [Cloudflare 验证头](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/)的 `cloudflare-challenge` 和普通拒绝。Pages 对调用方返回 424（依赖服务拒绝请求），只有经过鉴权的调用会收到分类信息。保留 Apple 摘要，不解析验证页。
-- 删除 Vercel 的 `QWEATHER_PAGES_URL` 并重新部署可恢复网页直连。客户端将天气预警数据源设为 `WeatherKit` 可关闭补全。
+- 删除 Vercel 的 `QWEATHER_PAGES_URL` 并重新部署后，代理按上方的 iRingo 开关选择并发查询或仅直连和风。客户端将天气预警数据源设为 `WeatherKit` 可关闭补全。
 
 ---
 

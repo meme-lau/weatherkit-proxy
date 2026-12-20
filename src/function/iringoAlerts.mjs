@@ -45,8 +45,8 @@ function fromBulletin(row, areaId, attributionURL) {
     };
 }
 
-export default async function iringoAlerts(region, language, attributionURL, remainingMs) {
-    if (region.length > 128 || region.startsWith("wk3_") || remainingMs <= 0) return;
+export default async function iringoAlerts(region, language, attributionURL, signal) {
+    if (region.length > 128 || region.startsWith("wk3_")) return;
     const start = Date.now();
     const fail = (outcome, status) => {
         Console.warn("WeatherAlerts.iRingo", { outcome, status, elapsedMs: Date.now() - start });
@@ -60,7 +60,7 @@ export default async function iringoAlerts(region, language, attributionURL, rem
         const response = await globalThis.fetch(url.href, {
             headers: { Accept: "application/json" },
             redirect: "error",
-            signal: AbortSignal.timeout(Math.min(remainingMs, 4000)),
+            signal,
         });
         if (response.status !== 200 || !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? "")) {
             await response.body?.cancel();
@@ -73,6 +73,7 @@ export default async function iringoAlerts(region, language, attributionURL, rem
         Console.info("WeatherAlerts.iRingo", { count: alerts.length, elapsedMs: Date.now() - start });
         return { alerts, areaName: alerts[0]?.areaName ?? "", source: alerts[0]?.source ?? "QWeather" };
     } catch (error) {
+        if (signal.aborted) return;
         return fail(["TimeoutError", "AbortError"].includes(error?.name) ? "timeout" : "unavailable");
     }
 }
