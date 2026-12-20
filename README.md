@@ -133,6 +133,7 @@ npm run deploy:alerts -- --branch main
 - 本地运行 `npm run dev:alerts`，默认端口为 8791。为 Wrangler 配置单独的本地测试密钥。用 `npm test` 检查鉴权、降级以及 v2/v3 到 v1 的事件匹配。
 - 访问 `/api/alerts?region=shenzhen-101280601&lang=zh-CN` 必须发送 `Authorization: Bearer <共享密钥>`。缺少凭据返回 401，服务密钥未配置返回 503。网页确认无预警时返回 200 和空列表，拒绝访问或无法识别网页返回 502，抓取超时返回 504。
 - 开启后，Vercel 直接查询 Pages，最多等待 5 秒。Pages 请求和风最多等待 4 秒。Vercel 日志可检索 `WeatherAlerts.pages`，Pages 日志可检索 `QWeather.FetchWeatherAlertPage`。失败时保留 Apple 原摘要，详情请求只展示仍可匹配的原事件，不重试第三方数据源。
+- 验收时需要用同一条仍在生效的预警测试 Vercel 正式部署和用户域名。仅预览成功或接口返回 200 空列表均不能证明补全正常。若上游返回 403，Pages 和 Vercel 会区分带 [Cloudflare 验证头](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/)的 `cloudflare-challenge` 和普通拒绝。Pages 对调用方统一返回 502，只有经过鉴权的调用会收到分类信息。保留 Apple 摘要，不解析验证页。
 - 删除 Vercel 的 `QWEATHER_PAGES_URL` 并重新部署可恢复网页直连。客户端将天气预警数据源设为 `WeatherKit` 可关闭补全。
 
 ---

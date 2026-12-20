@@ -300,7 +300,8 @@ export default class QWeather {
         if (env?.QWEATHER_PAGES_URL?.trim()) {
             return (await pagesAlerts(identifier, language, env)) ?? empty;
         }
-        return (await QWeather.ReadWeatherAlertPage(identifier, language, requestHeaders)) ?? empty;
+        const result = await QWeather.ReadWeatherAlertPage(identifier, language, requestHeaders);
+        return result?.alerts ? result : empty;
     }
 
     // Pages always reads the public site directly, even if relay settings are present.
@@ -333,8 +334,12 @@ export default class QWeather {
             html: isHtml,
             elapsedMs: Date.now() - start,
         };
-        if (!sourceResponse.ok || !isHtml) {
-            Console.warn("QWeather.FetchWeatherAlertPage", { ...trace, outcome: sourceResponse.ok ? "unexpected-content" : "http-error" });
+        // Cloudflare challenge pages are HTML, even when a different media type was requested.
+        const challenged = sourceResponse.headers?.["cf-mitigated"] === "challenge";
+        if (challenged || !sourceResponse.ok || !isHtml) {
+            const outcome = challenged ? "cloudflare-challenge" : sourceResponse.ok ? "unexpected-content" : "http-error";
+            Console.warn("QWeather.FetchWeatherAlertPage", { ...trace, outcome });
+            if (trace.upstreamStatus === 403) return { error: challenged ? "cloudflare-challenge" : "upstream-forbidden" };
             return;
         }
 

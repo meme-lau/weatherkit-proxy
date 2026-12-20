@@ -205,3 +205,37 @@ test("Pages English requests have no private locale suffix and cannot follow a r
     assert.deepEqual(await response.json(), []);
     assert.deepEqual(calls, [endpoint.replace("zh-CN", "en"), "https://www.qweather.com/en/severe-weather/shenzhen-101280601.html?from=AppleWeatherService"]);
 });
+
+test("Pages distinguishes Cloudflare challenges, plain 403 and other upstream errors without exposing HTML", async t => {
+    const logs = configure(t);
+    let upstream, result;
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        if (url === endpoint) {
+            const response = await pages(new Request(url, options));
+            result = { status: response.status, headers: response.headers, body: await response.clone().text() };
+            return response;
+        }
+        assert.equal(url, page);
+        const headers = new Headers({ "Content-Type": "text/html", "cf-ray": "PRIVATE_RAY" });
+        if (upstream.challenge) headers.set("cf-mitigated", "challenge");
+        return new Response("PRIVATE_CHALLENGE" + html, { status: upstream.status, headers });
+    });
+    for (upstream of [
+        { status: 403, challenge: true, reason: "cloudflare-challenge" },
+        { status: 403, challenge: false, reason: "upstream-forbidden" },
+        { status: 503, challenge: false, reason: null },
+        { status: 200, challenge: true, reason: null },
+    ]) {
+        logs.length = 0;
+        result = null;
+        assert.deepEqual(await (await GET(new Request(route))).json(), []);
+        assert.equal(result.status, 502);
+        assert.equal(result.headers.get("X-Weather-Source-Error"), upstream.reason);
+        assert.doesNotMatch(result.body, /PRIVATE_/);
+        const source = JSON.parse(logs.find(([tag]) => tag === "QWeather.FetchWeatherAlertPage")[1]);
+        assert.equal(source.outcome, upstream.challenge ? "cloudflare-challenge" : "http-error");
+        const relay = JSON.parse(logs.find(([tag]) => tag === "WeatherAlerts.pages")[1]);
+        assert.equal(relay.outcome, upstream.reason ?? "invalid-response");
+        assert.doesNotMatch(JSON.stringify(logs), /PRIVATE_|private-test/);
+    }
+});
