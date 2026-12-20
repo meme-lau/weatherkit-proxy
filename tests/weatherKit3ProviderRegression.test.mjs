@@ -305,6 +305,35 @@ for (const version of ["v2", "v3"]) {
     });
 }
 
+for (const format of ["JSON", "FlatBuffer"]) {
+    test(`WK3 QWeather returns numeric URL coordinates in ${format} forecasts`, async t => {
+        const config = encodeConfigPayload(JSON.stringify({ Weather: { Provider: "QWeather", Replace: ["CN"] }, NextHour: { Provider: "QWeather" } }));
+        const names = ["currentWeather", "forecastDaily", "forecastHourly", "forecastNextHour"];
+        const updateTime = new Date(now * 1000).toISOString();
+        const fixtures = {
+            "/v7/weather/now": { now: { pubTime: updateTime, temp: "25", text: "小雨" } },
+            "/v7/weather/10d": { daily: [{ fxDate: updateTime.slice(0, 10), tempMax: "28", textDay: "小雨" }] },
+            "/v7/weather/168h": { hourly: [{ fxTime: updateTime, temp: "25", text: "小雨" }] },
+            "/v7/minutely/5m": { summary: "有雨", minutely: [{ fxTime: updateTime, precip: "0.5" }] },
+        };
+        t.mock.method(Date, "now", () => now * 1000);
+        t.mock.method(globalThis, "fetch", async url => {
+            const { hostname, pathname } = new URL(url);
+            if (hostname === "weatherkit.apple.com") {
+                return format === "JSON" ? Response.json({}) : new Response(encode("v3", {}), { headers: { "content-type": contentType } });
+            }
+            return Response.json({ code: "200", updateTime, ...fixtures[pathname] });
+        });
+        const response = await app.request(`https://proxy.example/p/${config}/api/v3/weather/zh-Hans/-30.75/119.25?country=CN&dataSets=${names.join(",")}`);
+        assert.equal(response.status, 200);
+        const products = format === "JSON" ? await response.json() : WeatherKit3.decodeProducts(new ByteBuffer(new Uint8Array(await response.arrayBuffer())), names).products;
+        for (const name of names) {
+            assert.equal(products[name]?.metadata?.latitude, -30.75, name);
+            assert.equal(products[name]?.metadata?.longitude, 119.25, name);
+        }
+    });
+}
+
 test("WK3 Caiyun daily forecast accepts fractional provider timestamps", async t => {
     t.mock.method(globalThis, "fetch", async url => {
         if (new URL(url).hostname === "weatherkit.apple.com") return new Response(encode("v3", {}), { headers: { "content-type": contentType } });

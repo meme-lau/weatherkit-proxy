@@ -34,6 +34,14 @@ test("彩云描述缺失但分钟强度有效时回退为雨而不是 CLEAR", as
     assert.notEqual(forecast.condition[0].forecastToken, "CLEAR");
 });
 
+test("彩云英文降雪描述忽略大小写，避免分钟预报回退为雨", async () => {
+    for (const description of ["Light Snow", "SNOW"]) {
+        const forecast = await withMinutelyFixture([30, 30, 30, 10], description);
+        assert.equal(forecast.minutes[0].summaryCondition, "SNOW", description);
+        assert.equal(forecast.condition[0].beginCondition, "SNOW", description);
+    }
+});
+
 async function withMinutelyFixture(probability, description) {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async () =>

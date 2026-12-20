@@ -96,14 +96,14 @@ export default class ForecastNextHour {
     // 根据描述文本猜测降水类型
     static PrecipitationType(sentence) {
         Console.debug("☑️ PrecipitationType", `sentence: ${sentence}`);
-        const precipitationType = Object.entries(ForecastNextHour.#Configs.PrecipitationType).find(([key]) => sentence.includes(key))?.[1] ?? "CLEAR";
+        const normalized = typeof sentence === "string" ? sentence.toLowerCase() : "";
+        const precipitationType = Object.entries(ForecastNextHour.#Configs.PrecipitationType).find(([key]) => normalized.includes(key))?.[1] ?? "CLEAR";
         Console.debug(`✅ PrecipitationType: ${precipitationType}`);
         return precipitationType;
     }
 
     static Minute(minutes = [], description = "", units = "mmph") {
         Console.debug("☑️ Minute");
-        if (typeof description !== "string") description = "";
         let precipitationType = ForecastNextHour.PrecipitationType(description);
         // 如果文本推断为晴天，但实际存在降水，则默认回退为 RAIN
         if (precipitationType === "CLEAR" && minutes.some(m => m.precipitationIntensity > 0)) {

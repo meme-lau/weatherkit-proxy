@@ -50,8 +50,9 @@ export default function parseWeatherKitURL(url = new URL($request.url)) {
     const result = {
         version: Parameters?.version,
         language: localeParts.join("-") || undefined,
-        latitude: Parameters?.latitude,
-        longitude: Parameters?.longitude,
+        // WK3 JSON skips the FlatBuffer encoder's string-to-number conversion.
+        latitude: Parameters?.version === "v3" ? Number(Parameters.latitude) : Parameters?.latitude,
+        longitude: Parameters?.version === "v3" ? Number(Parameters.longitude) : Parameters?.longitude,
         timezone,
         country,
         countrySource,

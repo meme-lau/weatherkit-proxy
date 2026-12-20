@@ -20,6 +20,19 @@ test("invalid concentrations are rejected instead of throwing or becoming valid 
     for (const value of [Number.NaN, Number.POSITIVE_INFINITY, -1, null, undefined, ""]) assert.equal(AirQuality.ConvertUnit(value, ug, ug), -1);
 });
 
+test("draft CN InstantCast assigns AQI zero to the first category", () => {
+    const algorithm = "WAQI_InstantCast_CN_25_DRAFT";
+    const result = calc([p("PM2_5", 0)], algorithm);
+    assert.equal(result.index, 0);
+    assert.equal(result.metadata.temporarilyUnavailable, false);
+    assert.equal(result.categoryIndex, 1);
+
+    const { categories } = AirQuality.Config.Scales[algorithm];
+    assert.equal(AirQuality.CategoryIndex(-1, categories), -1);
+    assert.equal(AirQuality.CategoryIndex(50, categories), 1);
+    assert.equal(AirQuality.CategoryIndex(51, categories), 2);
+});
+
 test("PM10 over-range extrapolation remains continuous at 604 and 605", () => {
     assert.equal(calc([p("PM10", 604)], "WAQI_InstantCast_US", { allowOverRange: true }).index, 500);
     assert.equal(calc([p("PM10", 605)], "WAQI_InstantCast_US", { allowOverRange: true }).index, 501);
