@@ -315,6 +315,7 @@ export default class QWeather {
         const sourceHeaders = {
             Accept: "text/html,application/xhtml+xml",
             "Accept-Language": String(normalizedHeaders["accept-language"] ?? language),
+            Referer: "https://www.qweather.com/",
             "User-Agent": userAgent || "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
         };
 

@@ -61,7 +61,8 @@ test("Vercel v1 sends only region, normalized language and service credentials t
     assert.equal(requests[0].redirect, "error");
     assert.equal(requests[1].redirect, "manual");
     assert.equal(requests[1].headers.has("authorization"), false);
-    for (const request of requests) assert.equal(request.headers.has("referer"), false);
+    assert.equal(requests[0].headers.has("referer"), false);
+    assert.equal(requests[1].headers.get("referer"), "https://www.qweather.com/");
     for (const r of requests) assert.doesNotMatch(JSON.stringify([...r.headers]), /PRIVATE_/);
     const [detail] = await response.json();
     assert.equal(detail.description, "强季风蓝色预警");
