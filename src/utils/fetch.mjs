@@ -17,6 +17,7 @@ export async function fetch(resource, options = {}) {
         method,
         headers: headers ? { ...headers } : {},
     };
+    if (resource.redirect) fetchOptions.redirect = resource.redirect;
     const methodUpper = (method || "GET").toUpperCase();
     if (methodUpper !== "GET" && methodUpper !== "HEAD") {
         if (bodyBytes) {

@@ -1,5 +1,6 @@
 import AirQuality from "../class/AirQuality.mjs";
 import isWeatherAlertCancellationText from "../function/isWeatherAlertCancellationText.mjs";
+import pagesAlerts from "../function/pagesAlerts.mjs";
 import { Console, fetch } from "../utils/index.mjs";
 import ForecastNextHour from "./ForecastNextHour.mjs";
 import Weather from "./Weather.mjs";
@@ -7,6 +8,14 @@ import Weather from "./Weather.mjs";
 // Public fallback used by NSRingo/WeatherKit v3.2.0. A user-supplied Key always wins.
 export const QWEATHER_PUBLIC_TOKEN = "bdd98ec1d87747f3a2e8b1741a5af796";
 export const QWEATHER_ALERT_TIMEOUT_SECONDS = 10;
+
+// Distinguish request profiles without recording device versions or arbitrary header values.
+function alertAgentFamily(agent) {
+    if (!agent) return "default-safari";
+    if (/^WeatherKit[_/]/i.test(agent)) return "weatherkit";
+    if (/^Mozilla\//i.test(agent)) return "browser";
+    return "other";
+}
 
 export default class QWeather {
     static #MaximumWeatherAlertPageSize = 2 * 1024 * 1024;
@@ -285,33 +294,48 @@ export default class QWeather {
 
     /** Fetch and extract a QWeather severe-weather page. */
     static async FetchWeatherAlertPage(identifier, language = "zh-CN", requestHeaders = {}) {
+        const empty = { alerts: [], areaName: "", source: "QWeather" };
+        if (!QWeather.IsWeatherAlertPageIdentifier(identifier)) return empty;
+        const env = globalThis.process?.env;
+        if (env?.QWEATHER_PAGES_URL?.trim()) {
+            return (await pagesAlerts(identifier, language, env)) ?? empty;
+        }
+        return (await QWeather.ReadWeatherAlertPage(identifier, language, requestHeaders)) ?? empty;
+    }
+
+    // Pages always reads the public site directly, even if relay settings are present.
+    static async ReadWeatherAlertPage(identifier, language, requestHeaders = {}, timeout = QWEATHER_ALERT_TIMEOUT_SECONDS) {
         const sourceUrl = QWeather.BuildWeatherAlertPageURL(identifier, language);
-        if (!sourceUrl) return { alerts: [], areaName: "", source: "QWeather" };
+        if (!sourceUrl) return;
 
         const headerEntries = typeof requestHeaders?.entries === "function" ? Array.from(requestHeaders.entries()) : Object.entries(requestHeaders ?? {});
         const normalizedHeaders = Object.fromEntries(headerEntries.map(([key, value]) => [String(key).toLowerCase(), value]));
+        const userAgent = String(normalizedHeaders["user-agent"] ?? "").trim();
         const sourceHeaders = {
             Accept: "text/html,application/xhtml+xml",
             "Accept-Language": String(normalizedHeaders["accept-language"] ?? language),
             Referer: "https://www.qweather.com/",
-            "User-Agent": String(normalizedHeaders["user-agent"] ?? "").trim() || "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            "User-Agent": userAgent || "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
         };
 
-        Console.info("☑️ QWeather.FetchWeatherAlertPage", `url: ${sourceUrl}`, `language: ${language}`);
+        const start = Date.now();
         const sourceResponse = await fetch({
             url: sourceUrl.toString(),
             headers: sourceHeaders,
-            timeout: QWEATHER_ALERT_TIMEOUT_SECONDS,
+            timeout,
+            redirect: "manual",
         });
         const contentType = (typeof sourceResponse.headers?.get === "function" ? sourceResponse.headers.get("Content-Type") : undefined) ?? sourceResponse.headers?.["content-type"] ?? sourceResponse.headers?.["Content-Type"] ?? "";
-        Console.info("QWeather.FetchWeatherAlertPage", `status: ${sourceResponse.statusCode ?? sourceResponse.status}`, `contentType: ${contentType || "undefined"}`);
-        if (sourceResponse.ok === false) {
-            Console.warn("QWeather.FetchWeatherAlertPage", `upstreamStatus: ${sourceResponse.statusCode ?? sourceResponse.status}`);
-            return { alerts: [], areaName: "", source: "QWeather" };
-        }
-        if (!contentType.toLowerCase().includes("text/html")) {
-            Console.warn("QWeather.FetchWeatherAlertPage", `unexpectedContentType: ${contentType || "undefined"}`);
-            return { alerts: [], areaName: "", source: "QWeather" };
+        const isHtml = contentType.split(";")[0].trim().toLowerCase() === "text/html";
+        const trace = {
+            upstreamStatus: sourceResponse.statusCode ?? sourceResponse.status,
+            agent: alertAgentFamily(userAgent),
+            html: isHtml,
+            elapsedMs: Date.now() - start,
+        };
+        if (!sourceResponse.ok || !isHtml) {
+            Console.warn("QWeather.FetchWeatherAlertPage", { ...trace, outcome: sourceResponse.ok ? "unexpected-content" : "http-error" });
+            return;
         }
 
         const html = String(sourceResponse.body ?? "");
@@ -329,8 +353,9 @@ export default class QWeather {
                 ...(extracted.areaName && !alert.areaName ? { areaName: extracted.areaName } : {}),
             })),
         };
-        Console.info("✅ QWeather.FetchWeatherAlertPage", `alerts: ${result.alerts.length}`, `source: ${result.source}`);
-        return result;
+        const outcome = result.alerts.length ? "parsed" : /<h3\b[^>]*>\s*(?:暂无预警|No warnings?)\s*<\/h3>/i.test(html) ? "no-alerts" : "unrecognized-page";
+        Console.info("QWeather.FetchWeatherAlertPage", { ...trace, outcome, count: result.alerts.length });
+        return outcome === "unrecognized-page" ? undefined : result;
     }
 
     async GeoAPI(path = "city/lookup") {
@@ -388,8 +413,8 @@ export default class QWeather {
                 ...(await QWeather.FetchWeatherAlertPage(identifier, weatherKitLanguage, requestHeaders)),
             };
         } catch (error) {
-            const reason = error?.cause?.code || error?.cause?.message || error?.message || String(error);
-            Console.warn("WeatherAlertWeb", `unavailable: ${reason}`);
+            const outcome = error?.name === "AbortError" ? "timeout" : error instanceof RangeError ? "invalid-page" : "unavailable";
+            Console.warn("WeatherAlertWeb", { outcome });
             return failedWeatherAlerts;
         } finally {
             Console.debug("✅ WeatherAlertWeb");

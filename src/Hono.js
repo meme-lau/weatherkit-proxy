@@ -76,8 +76,8 @@ async function handleConfigDownload(c, filename, configParam) {
             const pageConfig = JSON.parse(decodeConfigPayload(configParam));
             proxyAirQualityScale = pageConfig?.Proxy?.AirQualityScale !== false;
             domainPolicy = normalizeDomainPolicy(pageConfig?.Proxy?.DomainPolicy);
-        } catch (e) {
-            console.warn("Failed to read proxy options from config:", e);
+        } catch {
+            console.warn("Failed to read proxy options from config");
         }
     }
     const configContent = renderClientConfig(filenameParam, proxyAirQualityScale);
@@ -319,8 +319,8 @@ app.get("/p/:configBase64/:rest{.*}", async c => {
             const decoded = decodeConfigPayload(configBase64);
             queryArguments = JSON.parse(decoded);
         }
-    } catch (e) {
-        console.error("Failed to parse configBase64:", e);
+    } catch {
+        console.error("Failed to parse configBase64");
     }
     return handleWeatherRequest(c, queryArguments);
 });

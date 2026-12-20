@@ -29,10 +29,12 @@
     "scripts": {
         "dev": "npm run dev:wrangler",
         "dev:pages": "node ./node_modules/wrangler/bin/wrangler.js pages dev pages --port 8787 -c wrangler.pages.jsonc",
+        "dev:alerts": "cd alert-pages && wrangler pages dev --port 8791",
         "dev:workers": "npm run dev:wrangler",
         "dev:vercel": "npx -y vercel dev",
         "dev:wrangler": "node ./node_modules/wrangler/bin/wrangler.js dev",
         "deploy:pages": "node ./node_modules/wrangler/bin/wrangler.js pages deploy pages -c wrangler.pages.jsonc",
+        "deploy:alerts": "cd alert-pages && wrangler pages deploy public",
         "deploy:workers": "npm run deploy:wrangler",
         "deploy:vercel": "npx vercel deploy --prod",
         "deploy:wrangler": "node ./node_modules/wrangler/bin/wrangler.js deploy --minify",

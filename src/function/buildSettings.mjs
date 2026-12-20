@@ -1,4 +1,4 @@
-import { Console, get, merge, set } from "../utils/index.mjs";
+import { get, merge, set } from "../utils/index.mjs";
 
 /**
  * 将字符串值转换为数字（如果是纯数字字符串）
@@ -111,8 +111,6 @@ export default function buildSettings(database, queryArguments = {}) {
             Configs.i18n[type] = new Map(Configs.i18n[type]);
         }
     }
-
-    Console.info("[buildSettings] Settings:", JSON.stringify(Settings, null, 2));
 
     return { Settings, Configs };
 }

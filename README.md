@@ -97,6 +97,46 @@ npm run deploy:vercel
 
 ---
 
+## 可选部署 · Vercel 通过自建 Pages 查询预警
+
+当 Vercel 从和风预警网页收到 403 时，可以把预警网页的请求和解析放在独立的 [Pages Functions 服务](alert-pages/functions/api/alerts.js) 上。普通天气、空气质量、Apple 事件匹配和原生详情仍由 Vercel 处理。已有的客户端重写规则无需更改。这条路径不需要和风 API Key。
+
+```text
+手机 → Vercel → Apple WeatherKit
+             ↳ 自建 Pages /api/alerts → 和风预警页
+```
+
+Vercel 只发送公开地区标识、网页语言和服务间鉴权头。Pages 只接受经过认证的 GET 请求，固定访问和风预警网址，拒绝重定向。请求不包含设备坐标、Apple 授权、Cookie、客户端配置或原始事件 ID。服务端日志只记录诊断信息，平台访问日志可能包含公开地区标识。
+
+### 首次部署
+
+1. 安装依赖并登录 Wrangler。在 `alert-pages/wrangler.jsonc` 中设置独立的 Pages 项目名。新建项目时把生产分支设成 `main`。如果已有同名项目，先确认归属和用途。
+2. 生成独立随机密钥并保存在密码管理器中。建议用 32 个随机字节的十六进制表示。将它作为 `QWEATHER_PAGES_SECRET` 绑定到 Pages 生产环境。不要将密钥写到代码、URL 或客户端参数中。
+3. 从仓库根目录部署独立服务。若使用自定义域名，在 Pages 项目中[绑定域名](https://developers.cloudflare.com/pages/configuration/custom-domains/)，等 HTTPS 验证通过再接入。
+
+```bash
+# 下列项目名与 alert-pages/wrangler.jsonc 保持一致
+npx wrangler pages project create memestudio-weatherkit-alerts --production-branch main
+npx wrangler pages secret put QWEATHER_PAGES_SECRET --project-name memestudio-weatherkit-alerts
+npm run deploy:alerts -- --branch main
+```
+
+4. 在 Vercel 预览环境配置下表中的变量并重新部署。选取当前有预警的城市，验证 v2/v3 摘要与 v1 详情一致后，再在生产环境设置同样的变量并部署。原有 `deploy:pages` 命令部署的是完整代理，预警专用服务使用 `deploy:alerts`。
+
+| Vercel 环境变量 | 内容 |
+| --- | --- |
+| `QWEATHER_PAGES_URL` | 自建 Pages 的 HTTPS 源地址，例如 `https://alerts.example.org`，不包含路径、查询参数或账号信息 |
+| `QWEATHER_PAGES_SECRET` | 与 Pages 相同的密钥，设为敏感变量。使用 32 至 256 个字母、数字或 `._~-` 字符 |
+
+### 验证与回滚
+
+- 本地运行 `npm run dev:alerts`，默认端口为 8791。为 Wrangler 配置单独的本地测试密钥。用 `npm test` 检查鉴权、降级以及 v2/v3 到 v1 的事件匹配。
+- 访问 `/api/alerts?region=shenzhen-101280601&lang=zh-CN` 必须发送 `Authorization: Bearer <共享密钥>`。缺少凭据返回 401，服务密钥未配置返回 503。网页确认无预警时返回 200 和空列表，拒绝访问或无法识别网页返回 502，抓取超时返回 504。
+- 开启后，Vercel 直接查询 Pages，最多等待 5 秒。Pages 请求和风最多等待 4 秒。Vercel 日志可检索 `WeatherAlerts.pages`，Pages 日志可检索 `QWeather.FetchWeatherAlertPage`。失败时保留 Apple 原摘要，详情请求只展示仍可匹配的原事件，不重试第三方数据源。
+- 删除 Vercel 的 `QWEATHER_PAGES_URL` 并重新部署可恢复网页直连。客户端将天气预警数据源设为 `WeatherKit` 可关闭补全。
+
+---
+
 ## ⚙️ 可视化配置中心与一键导入
 
 部署成功后，**直接在浏览器中访问您部署的服务根路径地址**即可打开专有的**无状态配置中心**：
@@ -112,7 +152,7 @@ npm run deploy:vercel
 - ⚙️ **多预设参数配置 (Preset Panels)**：
   - **快速预设选项卡**：支持在 **“纯彩云配置”**、**“纯和风配置”** 与 **“高级配置”** 间无缝切换，快速设置彩云 Token 或和风 Token & Host。
   - **数据源深度定制**：在高级配置中，可独立选择并混合搭配天气、降水、空气指数、污染物等不同提供商，并控制是否启用网页预警补全。
-  - **天气预警补全**：解析 Apple FlatBuffer 提供的和风灾害预警页面，不需要和风 API Key，仅补全 Apple 已有摘要。网页不可用时仍保留 Apple 原始预警，也可选择 WeatherKit 完全关闭补全。
+  - **天气预警补全**：解析 Apple FlatBuffer 提供的和风灾害预警页面，不需要和风 API Key，仅补全 Apple 已有摘要。默认在网页不可用时保留 Apple 原始预警。自用 Vercel 部署可配置独立的 Pages 预警服务，也可选择 WeatherKit 完全关闭补全。
   - **内置算法与多国标准适配**：内置空气质量换算公式，支持中国国标 (HJ 633-2012 / 2025年草案)、美国 NowCast、欧盟 EAQI、德国 LQI 等；支持多达 18 种空气替换目标标准。
   - **性能与额外开关**：提供**边缘节点缓存 (EdgeCache)** 开关提升二次请求响应速度，并可自由开启逐日/逐小时预报数据源替换。
   - **部署域名分流**：可为自建 Cloudflare Workers / Pages 或 Vercel 域名单独填写客户端策略组；留空时保持 `DIRECT`。
