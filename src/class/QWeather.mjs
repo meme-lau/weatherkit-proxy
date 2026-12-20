@@ -1,4 +1,5 @@
 import AirQuality from "../class/AirQuality.mjs";
+import iringoAlerts from "../function/iringoAlerts.mjs";
 import isWeatherAlertCancellationText from "../function/isWeatherAlertCancellationText.mjs";
 import pagesAlerts from "../function/pagesAlerts.mjs";
 import { Console, fetch } from "../utils/index.mjs";
@@ -300,7 +301,13 @@ export default class QWeather {
         if (env?.QWEATHER_PAGES_URL?.trim()) {
             return (await pagesAlerts(identifier, language, env)) ?? empty;
         }
+        const start = Date.now();
         const result = await QWeather.ReadWeatherAlertPage(identifier, language, requestHeaders);
+        if (env?.QWEATHER_IRINGO_FALLBACK === "1" && (result?.error === "cloudflare-challenge" || result?.error === "upstream-forbidden")) {
+            const remainingMs = QWEATHER_ALERT_TIMEOUT_SECONDS * 1000 - (Date.now() - start);
+            const attribution = QWeather.BuildWeatherAlertPageURL(identifier, language, false);
+            return (await iringoAlerts(identifier, language, attribution.href, remainingMs)) ?? empty;
+        }
         return result?.alerts ? result : empty;
     }
 

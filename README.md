@@ -97,6 +97,15 @@ npm run deploy:vercel
 
 ---
 
+## 可选部署 · 和风返回 403 时向 iRingo 补查
+
+Vercel 直连和风预警网页时，可在服务器设置 `QWEATHER_IRINGO_FALLBACK=1` 并重新部署。默认关闭。启用后，仅在和风网页返回 HTTP 403 时向 [iRingo 的公共 Pages 服务](https://github.com/NSRingo/WeatherKit/blob/febf3c753ad518cc61610e6be554e1f51d2f965f/modules/iRingo.WeatherKit.Rewrite.srmodule#L8-L9) 请求一次 `/api/v1/weatherAlerts`。和风正常返回、没有预警、超时、限流或其他 HTTP 错误均不触发补查。客户端设为 `WeatherKit` 可关闭预警补全。
+
+- 公开服务会收到城市标识、归一化语言和根据地区编号确定的国家代码。代理只设置 JSON 接收头，不转发设备坐标、Apple 授权、Cookie、客户端配置、事件 ID 或自建服务密钥。运行平台可能附加网络和请求追踪信息。
+- 公共请求最多等待 4 秒，受原 10 秒总预算限制。仅接受与城市和和风来源网址相符的 JSON，拒绝跳转。摘要和详情都用原有的事件匹配逻辑。没有唯一匹配时保留原摘要和链接，详情不返回其他事件。
+- 可在 Vercel 日志中按请求编号核对 `QWeather.FetchWeatherAlertPage` 的 403 和 `WeatherAlerts.iRingo` 的条数。若客户端接口返回 200 空列表，仍需结合日志判断上游是否成功。删除开关并重新部署即可关闭。
+- 如设置了 `QWEATHER_PAGES_URL`，则只走下方的自建服务，不会调用公共端点。请勿把公共服务地址设为自建服务地址。
+
 ## 可选部署 · Vercel 通过自建 Pages 查询预警
 
 当 Vercel 从和风预警网页收到 403 时，可以把预警网页的请求和解析放在独立的 [Pages Functions 服务](alert-pages/functions/api/alerts.js) 上。普通天气、空气质量、Apple 事件匹配和原生详情仍由 Vercel 处理。已有的客户端重写规则无需更改。这条路径不需要和风 API Key。
