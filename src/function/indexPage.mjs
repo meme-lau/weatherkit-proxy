@@ -682,7 +682,7 @@ export function renderIndex(host, protocol) {
                                 <option value="WeatherKit">WeatherKit（不补全）</option>
                                 <option value="QWeatherWeb" selected>和风天气网页（默认，无需 Key）</option>
                             </select>
-                            <span class="form-desc">仅补全 Apple 已有预警。和风网页返回 403 时，中国大陆中文预警会尝试和风 API，可能消耗请求额度。无法匹配时保留原始预警。</span>
+                            <span class="form-desc">仅补全 Apple 已有预警。和风网页返回 403 时，中国大陆中文预警会尝试和风 API，可能消耗请求额度。和风均不可用时，可复用已启用的彩云实况预警。详情可能消耗彩云 API 额度，缺少正文时显示摘要和来源入口。</span>
                         </div>
 
                         <div class="form-group">

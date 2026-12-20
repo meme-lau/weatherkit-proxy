@@ -301,3 +301,74 @@ for (const version of ["v2", "v3"]) {
         assert.equal(calls, 3);
     });
 }
+
+for (const version of ["v2", "v3"]) {
+    for (const withCaiyun of [true, false]) {
+        test(`${version} 双 403 三条预警，${withCaiyun ? "复用彩云实况并逐条核对" : "所有外部预警不可用仍可打开摘要"}`, async t => {
+            const detailsUrl = "https://www.qweather.com/severe-weather/zhongshan-101281701.html?from=AppleWeatherService";
+            const originals = ["寒冷", "大风", "暴雨"].map((phenomenon, i) => ({
+                ...alerts()[0],
+                id: `00000000-0000-4000-8000-00000000000${i + 1}`,
+                description: "极端天气",
+                phenomenon,
+                severity: ["SEVERE", "MODERATE", "EXTREME"][i],
+                areaId: "442000",
+                countryCode: "CN",
+                detailsUrl,
+            }));
+            const source = encode(version, { metadata: { language: "zh-Hans-CN", providerName: "国家预警信息发布中心" }, detailsUrl, alerts: originals });
+            const content = [
+                { title: "中山市气象台发布大风预警", code: "0502", pubtimestamp: issuedTime, description: "大风正文", adcode: 442000 },
+                { title: "中山市气象台发布寒冷橙色预警", pubtimestamp: issuedTime, description: "寒冷正文", adcode: 442000 },
+                { title: "中山市气象台发布暴雨红色预警", code: "0204", pubtimestamp: issuedTime + 60, description: "不同时间的暴雨", adcode: 442000 },
+            ];
+            let caiyun = 0;
+            const denied = [];
+            t.mock.method(globalThis, "fetch", async input => {
+                const url = new URL(input);
+                if (url.hostname === "weatherkit.apple.com") return new Response(source, { headers: { "content-type": "application/vnd.apple.flatbuffer" } });
+                if (url.hostname === "raw.githubusercontent.com") return Response.json({ grid: { "113,22": [{ id: "101281701", iso: "CN", name: "中山", latitude: 22.5211, longitude: 113.3824 }] } });
+                if (url.hostname === "api.caiyunapp.com") {
+                    caiyun++;
+                    assert.equal(url.searchParams.get("alert"), "true");
+                    if (!withCaiyun) return new Response("Forbidden", { status: 403 });
+                    const realtime = { status: "ok", skycon: "CLEAR_DAY", temperature: 10, pressure: 100000, humidity: 0.5, visibility: 10, cloudrate: 0, apparent_temperature: 6, precipitation: { local: { intensity: 0 } }, wind: { direction: 90, speed: 3 } };
+                    return Response.json({ status: "ok", server_time: issuedTime, location: [22.49, 113.35], result: { realtime, alert: { content } } });
+                }
+                denied.push(url.hostname);
+                return new Response("Forbidden", { status: 403, headers: { "content-type": "text/html" } });
+            });
+            const response = await app.request(`https://proxy.example/api/${version}/weather/zh-Hans/22.49/113.35?country=CN&dataSets=currentWeather,weatherAlerts`);
+            const buffer = new ByteBuffer(new Uint8Array(await response.arrayBuffer()));
+            const product = version === "v3" ? WeatherKit3.decodeProducts(buffer, ["weatherAlerts"]).products.weatherAlerts : WeatherKit2.decode(buffer, ["weatherAlerts"]).weatherAlerts;
+            assert.deepEqual(denied, ["www.qweather.com", "api.qweather.com"]);
+            assert.equal(caiyun, 1);
+            assert.deepEqual(
+                product.alerts.map(a => a.description),
+                withCaiyun ? ["寒冷橙色预警", "大风黄色预警", "暴雨预警"] : ["寒冷预警", "大风预警", "暴雨预警"],
+            );
+            const url = new URL(product.detailsUrl);
+            assert.equal(url.hostname, "weatherkit.apple.com");
+            assert.ok(product.alerts.every(a => a.detailsUrl === product.detailsUrl));
+            const read = async () => (await app.request(`https://proxy.example/api/v1/weatherAlerts?${url.searchParams}`)).json();
+            const details = await read();
+            assert.deepEqual(
+                details.map(a => a.id),
+                originals.map(a => a.id),
+            );
+            assert.deepEqual(
+                details.map(a => a.severity),
+                ["severe", "moderate", "extreme"],
+            );
+            assert.equal(details[0].expireTime, new Date(originals[0].expireTime * 1000).toISOString());
+            if (withCaiyun) {
+                assert.equal(details[0].messages[0].text, "寒冷正文");
+                assert.equal(details[1].messages[0].text, "大风正文");
+                content[1].pubtimestamp += 60;
+                assert.match((await read())[0].messages[0].text, /暂未获取公告正文/);
+            }
+            assert.match(details[2].messages[0].text, /暂未获取公告正文/);
+            assert.equal(denied.length, 2);
+        });
+    }
+}

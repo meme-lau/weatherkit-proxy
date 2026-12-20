@@ -11,7 +11,7 @@ import buildSettings from "../function/buildSettings.mjs";
 import database from "../function/database.mjs";
 import matchWeatherAlerts from "../function/matchWeatherAlerts.mjs";
 import mergeWeatherKitAvailability from "../function/mergeWeatherKitAvailability.mjs";
-import { buildNativeAlertDetailsURL } from "../function/nativeAlertDetails.mjs";
+import { buildNativeAlertDetailsURL, caiyunCityAlerts } from "../function/nativeAlertDetails.mjs";
 import parseWeatherKitURL from "../function/parseWeatherKitURL.mjs";
 import createWeatherAlertsTrace from "../function/weatherAlertsTrace.mjs";
 import { Console, fetch } from "../utils/index.mjs";
@@ -605,8 +605,7 @@ async function InjectForecastNextHour(forecastNextHour, Settings, enviroments, p
 /**
  * Complete an existing Apple summary from the QWeather page referenced by its
  * details URL. The operation is intentionally conservative: it never adds
- * alerts or replaces established Apple fields, and a failed/empty page leaves
- * Apple bytes untouched.
+ * alerts. Blocked mainland pages can still display the original Apple summaries.
  */
 async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, parameters, requestHeaders = {}) {
     if (!weatherAlerts?.metadata) return weatherAlerts;
@@ -631,13 +630,16 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
     }
     const language = (weatherAlerts.metadata.language || parameters.language || "zh-CN").trim().replaceAll("_", "-");
     const sourceAlerts = await enviroments.qWeather.WeatherAlertWeb(pageUrl, requestHeaders, language);
-    if (!Array.isArray(sourceAlerts?.alerts) || !sourceAlerts.alerts.length) {
+    const summary = sourceAlerts?.upstreamStatus === 403 && /-101\d{6}$/.test(identifier) && /^zh(?:-|$)/i.test(language) && weatherAlerts.alerts.every(alert => !alert.countryCode || alert.countryCode === "CN");
+    if (summary) {
+        sourceAlerts.alerts = await caiyunCityAlerts(identifier, language, Settings, enviroments.colorfulClouds).catch(() => []);
+    } else if (!Array.isArray(sourceAlerts?.alerts) || !sourceAlerts.alerts.length) {
         Console.info("WeatherAlerts.enrich", { total: weatherAlerts.alerts.length, matched: 0, detailsConverted: false, reason: identifier ? "empty-page" : "unsupported-page-url" });
         return weatherAlerts;
     }
     const identity = matchWeatherAlerts(weatherAlerts.alerts, sourceAlerts.alerts);
     const reasons = Object.fromEntries([...new Set(identity.reasons)].map(reason => [reason, identity.reasons.filter(value => value === reason).length]));
-    if (!identity.matched) {
+    if (!summary && !identity.matched) {
         Console.info("WeatherAlerts.enrich", { total: weatherAlerts.alerts.length, matched: 0, detailsConverted: false, reasons });
         return weatherAlerts;
     }
@@ -651,11 +653,12 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
         })),
     };
     WeatherAlerts.applyMatches(candidate.alerts, identity.matches);
+    if (summary) WeatherAlerts.completeSummaryTitles(candidate.alerts);
     if (sourceAlerts.attributionUrl) candidate.metadata.attributionUrl = sourceAlerts.attributionUrl;
     let detailsConverted = false;
-    if (identifier && identity.matched === candidate.alerts.length) {
+    if (identifier && (summary || identity.matched === candidate.alerts.length)) {
         try {
-            const detailsUrl = buildNativeAlertDetailsURL({ identifier, language, timezone: parameters.timezone, alerts: candidate.alerts });
+            const detailsUrl = buildNativeAlertDetailsURL({ identifier, language, timezone: parameters.timezone, alerts: candidate.alerts, summary });
             candidate.detailsUrl = detailsUrl;
             for (const alert of candidate.alerts) alert.detailsUrl = detailsUrl;
             detailsConverted = true;
@@ -664,7 +667,8 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
             reasons["invalid-locator"] = 1;
         }
     }
-    Console.info("WeatherAlerts.enrich", { total: candidate.alerts.length, matched: identity.matched, detailsConverted, reasons });
+    Console.info("WeatherAlerts.enrich", { total: candidate.alerts.length, matched: identity.matched, detailsConverted, reasons, ...(summary ? { mode: "summary", caiyunCount: sourceAlerts.alerts.length } : {}) });
+    if (summary && !detailsConverted && !identity.matched) return weatherAlerts;
     return candidate;
 }
 

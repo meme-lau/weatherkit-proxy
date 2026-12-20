@@ -371,7 +371,7 @@ export default class QWeather {
 
     // Both the summary and a later click can resolve the same public city ID.
     // Never put a device location or an API key in Apple's details URL.
-    async #cityAlerts(identifier, language) {
+    static async alertCity(identifier, language) {
         const id = identifier.match(/-(101\d{6})$/)?.[1];
         if (!id || !/^zh(?:-|$)/i.test(language)) return;
         const grid = await QWeather.GetLocationsGrid(
@@ -388,6 +388,13 @@ export default class QWeather {
             Console.warn("WeatherAlerts.cityFallback", { reason: "city-unavailable" });
             return;
         }
+        return city;
+    }
+
+    async #cityAlerts(identifier, language) {
+        const city = await QWeather.alertCity(identifier, language);
+        if (!city) return;
+        const id = city.id;
         const response = await fetch({
             url: `${this.endpoint}/weatheralert/v1/current/${city.latitude}/${city.longitude}?lang=zh-hans`,
             headers: { ...this.headers, Accept: "application/json" },
@@ -450,8 +457,9 @@ export default class QWeather {
         };
         try {
             const page = await QWeather.FetchWeatherAlertPage(identifier, weatherKitLanguage, requestHeaders);
-            const fallback = page.upstreamStatus === 403 ? await this.#cityAlerts(identifier, weatherKitLanguage) : undefined;
-            return { ...failedWeatherAlerts, ...(fallback ?? page) };
+            if (page.upstreamStatus !== 403) return { ...failedWeatherAlerts, ...page };
+            const fallback = await this.#cityAlerts(identifier, weatherKitLanguage).catch(() => undefined);
+            return { ...failedWeatherAlerts, ...(fallback?.alerts?.length ? fallback : page) };
         } catch (error) {
             const reason = error?.cause?.code || error?.cause?.message || error?.message || String(error);
             Console.warn("WeatherAlertWeb", `unavailable: ${reason}`);

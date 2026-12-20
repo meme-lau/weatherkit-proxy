@@ -67,6 +67,23 @@ export default class WeatherAlerts {
         return target;
     }
 
+    static completeSummaryTitles(alerts) {
+        for (const alert of alerts) {
+            const current = alert.description?.trim();
+            const name = !current || WeatherAlerts.#IsGenericDescription(current) ? alert.phenomenon?.trim() : current;
+            if (!name || !/^\p{Script=Han}{1,32}$/u.test(name) || WeatherAlerts.#IsGenericDescription(name) || WeatherAlerts.#HasAlertColor(name)) continue;
+            const type = WeatherAlerts.#NormalizeAlertTypeText(name);
+            if (!type || type !== name.replace(/预警(?:信号)?$/, "")) continue;
+            // Use an explicit level from the same event only. CAP severity does
+            // not uniquely identify a Chinese warning colour.
+            const titles = [alert.phenomenon, ...(alert.eventTexts ?? []).map(entry => entry?.message)];
+            const leveled = titles.find(value => WeatherAlerts.#HasAlertColor(value) && WeatherAlerts.#NormalizeAlertTypeText(value) === type);
+            alert.description = leveled || `${type}预警`;
+            if (alert.phenomenon === name || WeatherAlerts.#IsGenericDescription(alert.phenomenon)) alert.phenomenon = alert.description;
+            WeatherAlerts.#ExpandShortSummaries(alert);
+        }
+    }
+
     /** Build the JSON array consumed by Apple's /api/v1/weatherAlerts page. */
     static Build(extracted, context) {
         const alerts = Array.isArray(extracted?.alerts) ? extracted.alerts : [];
