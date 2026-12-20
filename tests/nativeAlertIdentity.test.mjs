@@ -257,3 +257,47 @@ test("a newer page announcement cannot be attached to an older cached Apple UUID
     assert.deepEqual(await response.json(), []);
     assert.equal(calls, 1);
 });
+
+for (const version of ["v2", "v3"]) {
+    test(`${version} 和风网页 403 时按城市编号查询预警，详情重新核对同一事件`, async t => {
+        const detailsUrl = "https://www.qweather.com/severe-weather/zhongshan-101281701.html?from=AppleWeatherService";
+        const original = { ...alerts()[0], description: "极端天气", phenomenon: "寒冷", areaId: "442000", areaName: "中山市", detailsUrl };
+        const source = encode(version, { metadata: { language: "zh-Hans" }, detailsUrl, alerts: [original] });
+        const config = encodeConfigPayload(JSON.stringify({ DataSets: ["weatherAlerts"], API: { QWeather: { Token: "test-key", Host: "unit.qweather.com" } } }));
+        const base = `https://proxy.example/p/${config}`;
+        const bulletin = {
+            headline: "中山市气象台发布寒冷橙色预警",
+            description: "强冷空气影响，请注意保暖。",
+            senderName: "中山市气象台",
+            issuedTime: "2026-12-09T10:05+08:00",
+            color: { code: "orange" },
+            severity: "severe",
+            eventType: { name: "寒冷" },
+        };
+        let calls = 0;
+        t.mock.method(globalThis, "fetch", async (input, init) => {
+            const url = new URL(input);
+            if (url.hostname === "weatherkit.apple.com") return new Response(source, { headers: { "content-type": "application/vnd.apple.flatbuffer" } });
+            if (url.hostname === "www.qweather.com") return new Response("Forbidden", { status: 403, headers: { "content-type": "text/html" } });
+            if (url.hostname === "raw.githubusercontent.com") return Response.json({ grid: { "113,22": [{ id: "101281701", iso: "CN", name: "中山", latitude: 22.5211, longitude: 113.3824 }] } });
+            assert.equal(url.origin + url.pathname, "https://unit.qweather.com/weatheralert/v1/current/22.5211/113.3824");
+            assert.equal(new Headers(init.headers).get("X-QW-Api-Key"), "test-key");
+            calls++;
+            return Response.json({ metadata: {}, alerts: [bulletin] });
+        });
+        const response = await app.request(`${base}/api/${version}/weather/zh-Hans/22.49/113.35?country=CN&dataSets=weatherAlerts`);
+        const buffer = new ByteBuffer(new Uint8Array(await response.arrayBuffer()));
+        const product = version === "v3" ? WeatherKit3.decodeProducts(buffer, ["weatherAlerts"]).products.weatherAlerts : WeatherKit2.decode(buffer, ["weatherAlerts"]).weatherAlerts;
+        assert.equal(product.alerts[0].phenomenon, "寒冷橙色预警");
+        assert.equal(product.alerts[0].detailsUrl, product.detailsUrl);
+        const url = new URL(product.detailsUrl);
+        assert.equal(url.hostname, "weatherkit.apple.com");
+        const read = async () => (await app.request(`${base}/api/v1/weatherAlerts?${url.searchParams}`)).json();
+        const [detail] = await read();
+        assert.equal(detail.id, original.id);
+        assert.equal(detail.messages[0].text, bulletin.description);
+        bulletin.issuedTime = "2026-12-09T10:06+08:00";
+        assert.deepEqual(await read(), []);
+        assert.equal(calls, 3);
+    });
+}

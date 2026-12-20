@@ -638,7 +638,7 @@ export function renderIndex(host, protocol) {
                         <div class="form-group">
                             <label class="form-label" for="qweatherToken">[API] 和风天气令牌 (Token)</label>
                             <input class="form-input" type="text" id="qweatherToken" placeholder="使用 API 数据时填写 API Key">
-                            <span class="form-desc">和风天气网页预警不需要 Key；天气、降水和空气质量数据使用这里填写的 API Key。</span>
+                            <span class="form-desc">和风天气、降水、空气质量和备用预警接口使用这里填写的 API Key。</span>
                         </div>
                         <div class="form-group">
                             <label class="form-label" for="qweatherHost">[API] 和风天气主机 (Host)</label>
@@ -649,7 +649,7 @@ export function renderIndex(host, protocol) {
                             <input class="checkbox-input" type="checkbox" id="qweatherWeatherAlerts" checked>
                             <label class="checkbox-label" for="qweatherWeatherAlerts">
                                 <strong>[天气预警] 启用和风天气网页补全</strong><br>
-                                <span class="form-desc" style="margin-top:0.2rem">默认开启。从 Apple 返回的和风预警页面链接补全已有预警，不消耗和风 API 请求。</span>
+                                <span class="form-desc" style="margin-top:0.2rem">默认开启。和风网页返回 403 时，中国大陆中文预警会改用和风 API，可能消耗请求额度。</span>
                             </label>
                         </div>
                     </div>
@@ -682,7 +682,7 @@ export function renderIndex(host, protocol) {
                                 <option value="WeatherKit">WeatherKit（不补全）</option>
                                 <option value="QWeatherWeb" selected>和风天气网页（默认，无需 Key）</option>
                             </select>
-                            <span class="form-desc">仅补全 Apple 已有预警，不新增预警。默认解析 Apple 提供的和风页面；网页不可用时保留 Apple 原始预警。</span>
+                            <span class="form-desc">仅补全 Apple 已有预警。和风网页返回 403 时，中国大陆中文预警会尝试和风 API，可能消耗请求额度。无法匹配时保留原始预警。</span>
                         </div>
 
                         <div class="form-group">

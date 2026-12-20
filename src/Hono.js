@@ -159,16 +159,16 @@ async function buildWeatherAlertsDetails(url, Settings, requestHeaders = {}) {
 
     const language = url.searchParams.get("lang")?.trim() || "zh-CN";
     const parameters = { country: url.searchParams.get("country")?.trim().toUpperCase() || "CN", language, version: "v1" };
+    const provider = new QWeather(parameters, Settings.API?.QWeather?.Token, Settings.API?.QWeather?.Host);
     if (nativeIdentifier) {
         try {
-            return await resolveNativeAlertDetails(identifier, language, async (region, locale) => new QWeather({ ...parameters, language: locale }).WeatherAlertWeb(QWeather.BuildWeatherAlertPageURL(region, locale)?.toString(), requestHeaders));
+            return await resolveNativeAlertDetails(identifier, language, (region, locale) => provider.WeatherAlertWeb(QWeather.BuildWeatherAlertPageURL(region, locale)?.toString(), requestHeaders));
         } catch {
             return [];
         }
     }
 
     const sourceUrl = QWeather.BuildWeatherAlertPageURL(identifier, language)?.toString();
-    const provider = new QWeather(parameters);
     const extracted = await provider.WeatherAlertWeb(sourceUrl, requestHeaders);
     const attributionUrl = QWeather.BuildWeatherAlertPageURL(identifier, language, false)?.toString();
 

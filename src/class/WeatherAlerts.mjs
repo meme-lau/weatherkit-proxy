@@ -1,7 +1,7 @@
 /**
  * WeatherKit weather-alert helpers adapted from NSRingo/WeatherKit v3.2.2.
  *
- * QWeather's public severe-weather page is the only enrichment source.
+ * QWeather's public page is primary, with city alerts on HTTP 403.
  * WeatherKit keeps Apple's original alert data untouched.
  */
 import isWeatherAlertCancellationText from "../function/isWeatherAlertCancellationText.mjs";
@@ -16,7 +16,7 @@ export default class WeatherAlerts {
             case "WeatherKit":
                 return "WeatherKit";
             // Migrate configurations created before API alert providers were
-            // removed without issuing another API request.
+            // removed to the same web-first flow.
             case "ColorfulClouds":
             case "QWeather":
             case undefined:
@@ -28,7 +28,7 @@ export default class WeatherAlerts {
         }
     }
 
-    /** QWeather Web needs no API credential; WeatherKit disables enrichment. */
+    /** WeatherKit disables both web enrichment and its fallback. */
     static CanUseProvider(settings, providerName = WeatherAlerts.ResolveProvider(settings)) {
         return providerName === "QWeatherWeb";
     }
