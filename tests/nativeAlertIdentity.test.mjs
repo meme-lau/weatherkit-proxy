@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Builder, ByteBuffer } from "flatbuffers";
-import app from "../src/Hono.js";
 import WeatherKit2 from "../src/class/WeatherKit2.mjs";
 import WeatherKit3 from "../src/class/WeatherKit3.mjs";
 import { encodeConfigPayload } from "../src/function/configPayload.mjs";
 import { buildNativeAlertDetailsURL } from "../src/function/nativeAlertDetails.mjs";
+import app from "../src/Hono.js";
 
 const issuedTime = 1796781900;
 const sourceURL = "https://www.qweather.com/severe-weather/test-101010100.html?from=AppleWeatherService";
@@ -31,6 +31,41 @@ function encode(version, product) {
 }
 
 for (const version of ["v2", "v3"]) {
+    test(`${version} simultaneous yellow alerts keep the right UUIDs when one Apple title is generic`, async t => {
+        const [wind, cold] = alerts();
+        wind.description = "恶劣天气";
+        wind.severity = "MODERATE";
+        cold.description = "寒冷";
+        const source = encode(version, { metadata: { language: "zh-CN", providerName: "Apple" }, detailsUrl: sourceURL, alerts: [wind, cold] });
+        const coldBlock = block("寒冷黄色预警", "yellow");
+        const windBlock = block("强季风黄色预警", "yellow");
+        let page = coldBlock + windBlock;
+        t.mock.method(globalThis, "fetch", async input => {
+            if (new URL(input).hostname === "weatherkit.apple.com") return new Response(source, { headers: { "content-type": "application/vnd.apple.flatbuffer" } });
+            return new Response(page, { headers: { "content-type": "text/html" } });
+        });
+        const response = await app.request(`https://proxy.example/p/${config}/api/${version}/weather/zh-Hans/22.5/114?country=CN&dataSets=weatherAlerts`);
+        const buffer = new ByteBuffer(new Uint8Array(await response.arrayBuffer()));
+        const product = version === "v3" ? WeatherKit3.decodeProducts(buffer, ["weatherAlerts"]).products.weatherAlerts : WeatherKit2.decode(buffer, ["weatherAlerts"]).weatherAlerts;
+        const expected = [
+            [wind.id, "强季风黄色预警"],
+            [cold.id, "寒冷黄色预警"],
+        ];
+        const identities = items => items.map(item => [item.id, item.description]);
+        assert.deepEqual(identities(product.alerts), expected);
+        assert.deepEqual(
+            product.alerts.map(item => item.expireTime),
+            [wind.expireTime, cold.expireTime],
+        );
+        const url = new URL(product.detailsUrl);
+        assert.match(url.searchParams.get("ids"), /^wk3_/);
+        page = windBlock + coldBlock;
+        const read = async () => (await app.request(`https://proxy.example/p/${config}/api/v1/weatherAlerts${url.search}`)).json();
+        assert.deepEqual(identities(await read()), expected);
+        page = block("大雾黄色预警", "yellow") + coldBlock;
+        assert.deepEqual(await read(), []);
+    });
+
     test(`${version} summary and native details share original Apple UUIDs across page reordering`, async t => {
         const originals = alerts();
         const source = encode(version, { metadata: { language: "zh-CN", providerName: "Apple", expireTime: issuedTime + 600, readTime: issuedTime }, detailsUrl: sourceURL, alerts: originals });

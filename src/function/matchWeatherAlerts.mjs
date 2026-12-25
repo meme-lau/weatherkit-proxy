@@ -54,13 +54,25 @@ export default function matchWeatherAlerts(originals = [], sources = []) {
         if (candidates.length !== 1) reasons[index] = candidates.length ? "ambiguous-match" : "identity-mismatch";
         return candidates;
     });
-    const uses = new Map();
-    for (const indexes of candidateIndexes) if (indexes.length === 1) uses.set(indexes[0], (uses.get(indexes[0]) ?? 0) + 1);
+    // Count before assigning so neither Apple's order nor the page order breaks ties.
+    const directClaims = Array(sources.length).fill(0);
+    const allClaims = Array(sources.length).fill(0);
+    for (const indexes of candidateIndexes) {
+        if (indexes.length === 1) directClaims[indexes[0]]++;
+        for (const i of indexes) allClaims[i]++;
+    }
     candidateIndexes.forEach((indexes, index) => {
-        if (indexes.length !== 1) return;
-        if (uses.get(indexes[0]) !== 1) reasons[index] = "shared-candidate";
+        if (!indexes.length) return;
+        // Eliminate only confirmed one-to-one matches. The remaining bulletin
+        // must be unique in both directions, even among other unresolved alerts.
+        const direct = indexes.length === 1;
+        const remaining = direct ? indexes : indexes.filter(i => directClaims[i] !== 1);
+        if (remaining.length !== 1) return;
+        const [candidate] = remaining;
+        const claims = direct ? directClaims[candidate] : allClaims[candidate];
+        if (claims !== 1) reasons[index] = "shared-candidate";
         else {
-            matches[index] = sources[indexes[0]];
+            matches[index] = sources[candidate];
             reasons[index] = "matched";
         }
     });

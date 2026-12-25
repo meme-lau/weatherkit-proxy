@@ -62,3 +62,44 @@ test("unique generic Apple event can be enriched by matching severity and issuan
     assert.equal(alerts[0].description, "雷电黄色预警");
     assert.equal(alerts[0].id, "00000000-0000-4000-8000-000000000001");
 });
+
+test("a generic alert takes only the last unclaimed bulletin, independently of Apple and provider order", () => {
+    const named = apple({ description: "寒冷" });
+    const generic = apple({ id: "00000000-0000-4000-8000-000000000002", description: "极端天气" });
+    const cold = source({ description: "寒冷黄色预警", eventName: undefined });
+    const wind = source({ description: "强季风黄色预警", eventName: undefined });
+    const orders = (a, b) => [
+        [a, b],
+        [b, a],
+    ];
+    for (const originals of orders(named, generic)) {
+        for (const bulletins of orders(cold, wind)) {
+            const result = WeatherAlerts.mergeAlerts(structuredClone(originals), bulletins);
+            assert.deepEqual(
+                result.map(item => item.description),
+                originals.map(item => (item.id === named.id ? "寒冷黄色预警" : "强季风黄色预警")),
+            );
+        }
+    }
+});
+
+test("unresolved or conflicting alerts cannot take a bulletin by elimination", () => {
+    const named = apple();
+    const generic = apple({ id: "00000000-0000-4000-8000-000000000002", description: "恶劣天气" });
+    const second = apple({ id: "00000000-0000-4000-8000-000000000003", description: "极端天气" });
+    const wind = source({ eventName: "强季风黄色预警", description: "强季风黄色预警" });
+    const cold = source({ eventName: "寒冷黄色预警", description: "寒冷黄色预警" });
+    for (const { originals, bulletins } of [
+        { originals: [generic, second], bulletins: [wind, cold] },
+        { originals: [named, generic, second], bulletins: [source(), wind] },
+        { originals: [named, generic], bulletins: [source(), wind, cold] },
+        { originals: [named, generic], bulletins: [source(), { ...wind, issuedTime: issuedTime + 60 }] },
+        { originals: [named, generic, { ...second, description: named.description }], bulletins: [source(), wind] },
+    ]) {
+        const result = WeatherAlerts.mergeAlerts(structuredClone(originals), bulletins);
+        assert.deepEqual(
+            result.map(item => item.description),
+            originals.map(item => item.description),
+        );
+    }
+});
