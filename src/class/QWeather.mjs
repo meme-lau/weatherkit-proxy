@@ -295,7 +295,7 @@ export default class QWeather {
     }
 
     /** Fetch and extract a QWeather severe-weather page. */
-    static async FetchWeatherAlertPage(identifier, language = "zh-CN", requestHeaders = {}, acceptAlerts = undefined) {
+    static async FetchWeatherAlertPage(identifier, language = "zh-CN", requestHeaders = {}, coverage = undefined) {
         const empty = { alerts: [], areaName: "", source: "QWeather" };
         if (!QWeather.IsWeatherAlertPageIdentifier(identifier)) return empty;
         const env = globalThis.process?.env;
@@ -303,31 +303,36 @@ export default class QWeather {
             return (await pagesAlerts(identifier, language, env)) ?? empty;
         }
         if (env?.QWEATHER_IRINGO_FALLBACK === "1") {
-            return (await QWeather.#raceAlertSources(identifier, language, requestHeaders, acceptAlerts)) ?? empty;
+            return (await QWeather.#raceAlertSources(identifier, language, requestHeaders, coverage)) ?? empty;
         }
         const result = await QWeather.ReadWeatherAlertPage(identifier, language, requestHeaders);
         return result?.alerts ? result : empty;
     }
 
-    static async #raceAlertSources(identifier, language, requestHeaders, acceptAlerts) {
+    static async #raceAlertSources(identifier, language, requestHeaders, coverage) {
         const start = Date.now();
         const direct = new AbortController();
         const relay = new AbortController();
         const attribution = QWeather.BuildWeatherAlertPageURL(identifier, language, false);
+        // A complete match wins immediately. Keep the best single source as a
+        // fallback if the other source fails, is incomplete or misses the deadline.
+        let best = { score: 0, winner: "none" };
         const candidate = async (winner, request) => {
             const result = await request;
-            if (!result?.alerts?.length || (acceptAlerts && !acceptAlerts(result.alerts))) throw new Error("No matching alerts");
+            const score = result?.alerts?.length ? Number(coverage ? coverage(result.alerts) : 1) : 0;
+            if (score > best.score) best = { score, winner, result };
+            if (score !== 1) throw new Error("Incomplete alert coverage");
             return { winner, result };
         };
 
         // Bound the whole race, including response bodies and cache reads that may ignore abort.
         let timer;
         const deadline = new Promise(resolve => {
-            timer = setTimeout(() => resolve({ winner: "timeout" }), ALERT_RACE_TIMEOUT_MS);
+            timer = setTimeout(() => resolve(best.score ? best : { winner: "timeout" }), ALERT_RACE_TIMEOUT_MS);
         });
         const page = QWeather.ReadWeatherAlertPage(identifier, language, requestHeaders, 0, direct.signal);
         const feed = iringoAlerts(identifier, language, attribution.href, relay.signal);
-        const first = Promise.any([candidate("QWeather", page), candidate("iRingo", feed)]).catch(() => ({ winner: "none" }));
+        const first = Promise.any([candidate("QWeather", page), candidate("iRingo", feed)]).catch(() => best);
         const { winner, result } = await Promise.race([first, deadline]);
         clearTimeout(timer);
         if (winner !== "QWeather") direct.abort();
@@ -428,7 +433,7 @@ export default class QWeather {
     }
 
     /** Fetch a QWeather page referenced by Apple and normalize its alert data. */
-    async WeatherAlertWeb(url, requestHeaders = {}, language = this.weatherKitLanguage, acceptAlerts = undefined) {
+    async WeatherAlertWeb(url, requestHeaders = {}, language = this.weatherKitLanguage, coverage = undefined) {
         Console.debug("☑️ WeatherAlertWeb");
         const identifier = QWeather.ParseWeatherAlertPageURL(url);
         if (!identifier) {
@@ -448,7 +453,7 @@ export default class QWeather {
         try {
             return {
                 ...failedWeatherAlerts,
-                ...(await QWeather.FetchWeatherAlertPage(identifier, weatherKitLanguage, requestHeaders, acceptAlerts)),
+                ...(await QWeather.FetchWeatherAlertPage(identifier, weatherKitLanguage, requestHeaders, coverage)),
             };
         } catch (error) {
             const outcome = error?.name === "AbortError" ? "timeout" : error instanceof RangeError ? "invalid-page" : "unavailable";

@@ -1,6 +1,7 @@
 // Event locator design adapted from patrickyanxxxxx/WeatherKit-WK3 24c3f93 (Apache-2.0).
 import QWeather from "../class/QWeather.mjs";
 import WeatherAlerts from "../class/WeatherAlerts.mjs";
+import { alertCancellation } from "./isWeatherAlertCancellationText.mjs";
 import matchWeatherAlerts, { alertIssuedTime, alertSeverity } from "./matchWeatherAlerts.mjs";
 
 const PREFIX = "wk3_";
@@ -32,7 +33,13 @@ function validate(payload) {
     if (!Array.isArray(payload.alerts) || !payload.alerts.length || payload.alerts.length > MAX_ALERTS) throw new RangeError("Invalid alert count");
     const used = new Set();
     for (const alert of payload.alerts) {
-        exactKeys(alert, ["id", "description", "severity", "issuedTime", "areaId"]);
+        // Older installed links have only the five original identity fields.
+        const optional = ["expireTime", "eventEndTime", "cancelled"].filter(key => Object.hasOwn(alert, key));
+        exactKeys(alert, ["id", "description", "severity", "issuedTime", "areaId", ...optional]);
+        for (const key of optional) {
+            const value = alert[key];
+            if (key === "cancelled" ? typeof value !== "boolean" : !Number.isInteger(value) || alertIssuedTime(value) !== value) throw new TypeError("Invalid alert status or time");
+        }
         if (typeof alert.id !== "string" || !UUID.test(alert.id) || used.has(alert.id)) throw new TypeError("Invalid alert UUID");
         used.add(alert.id);
         if (typeof alert.description !== "string" || !alert.description.trim() || alert.description.length > 512) throw new TypeError("Invalid alert title");
@@ -54,6 +61,9 @@ export function buildNativeAlertDetailsURL({ identifier, language = "zh-CN", tim
             severity: alertSeverity(alert.severity),
             issuedTime: alertIssuedTime(alert.issuedTime),
             areaId: alert.areaId || "",
+            ...(alert.expireTime ? { expireTime: alertIssuedTime(alert.expireTime) } : {}),
+            ...(alert.eventEndTime ? { eventEndTime: alertIssuedTime(alert.eventEndTime) } : {}),
+            cancelled: alertCancellation(alert) === true,
         })),
     });
     const bytes = new TextEncoder().encode(JSON.stringify(payload));
@@ -94,7 +104,9 @@ export async function resolveNativeAlertDetails(ids, language, fetchAlerts) {
     const country = /-101\d{6}$/.test(payload.region) ? "CN" : "";
     return matches.map((source, index) => {
         const detail = WeatherAlerts.Build({ ...extracted, alerts: [source] }, { identifier: payload.region, language, countryCode: country, eventSource: country, attributionUrl: QWeather.BuildWeatherAlertPageURL(payload.region, language, false)?.toString() })[0];
-        const id = payload.alerts[index].id;
+        const { id, expireTime, eventEndTime } = payload.alerts[index];
+        if (expireTime) detail.expireTime = new Date(expireTime * 1000).toISOString();
+        if (eventEndTime) detail.eventEndTime = new Date(eventEndTime * 1000).toISOString();
         return { ...detail, id, detailsUrl: `#${id}`, precedence: index };
     });
 }

@@ -2,6 +2,7 @@ import { ByteBuffer } from "flatbuffers";
 import WeatherKit2 from "../class/WeatherKit2.mjs";
 import WeatherKit3 from "../class/WeatherKit3.mjs";
 import { Console } from "../utils/Console.mjs";
+import { requestedDataSets } from "./parseWeatherKitURL.mjs";
 
 const urgencyValues = new Set(["UNKNOWN", "IMMEDIATE", "EXPECTED", "FUTURE", "PAST"]);
 const responseValues = new Set(["UNKNOWN", "NONE", "SHELTER", "EVACUATE", "PREPARE", "EXECUTE", "AVOID", "MONITOR", "ASSESS", "ALLCLEAR", "ALL_CLEAR"]);
@@ -76,7 +77,7 @@ export default function createWeatherAlertsTrace(request, response) {
             Console.info("WeatherAlerts.trace", {
                 version,
                 client: client ? `${client[1]}_${client[2]}` : "other",
-                requested: url.searchParams.getAll("dataSets").some(value => value.split(",").includes("weatherAlerts")),
+                requested: requestedDataSets(url).includes("weatherAlerts"),
                 status: output.status ?? output.statusCode,
                 input,
                 output: summarize(output, version),

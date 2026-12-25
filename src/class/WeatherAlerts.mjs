@@ -4,8 +4,8 @@
  * QWeather's public severe-weather page is the only enrichment source.
  * WeatherKit keeps Apple's original alert data untouched.
  */
-import isWeatherAlertCancellationText from "../function/isWeatherAlertCancellationText.mjs";
-import matchWeatherAlerts from "../function/matchWeatherAlerts.mjs";
+import { alertCancellation } from "../function/isWeatherAlertCancellationText.mjs";
+import matchWeatherAlerts, { isGenericAlertTitle, trimAlertTitle } from "../function/matchWeatherAlerts.mjs";
 
 export default class WeatherAlerts {
     /** Resolve weather-alert enrichment to an explicitly supported provider. */
@@ -78,14 +78,13 @@ export default class WeatherAlerts {
             }
             if (!messages.length && alert.description) messages.push({ language: context.language, text: alert.description });
 
-            const cancelled = WeatherAlerts.#IsCancelled(alert);
-            const responses = cancelled ? ["allClear"] : WeatherAlerts.#BuildResponses(alert.guidelines, alert.responses);
+            const { urgency, responses } = WeatherAlerts.#Status(alert);
             const areaId = alert.areaId || contextAreaId;
             const areaName = alert.areaName || extracted?.areaName;
             const effectiveTime = alert.effectiveTime ?? alert.issuedTime;
-            const expireTime = alert.expireTime ?? "9999-12-31T23:59:59Z";
+            const expireTime = alert.expireTime;
             const eventOnsetTime = alert.eventOnsetTime ?? effectiveTime;
-            const eventEndTime = alert.eventEndTime ?? (alert.expireTime ? expireTime : undefined);
+            const eventEndTime = alert.eventEndTime ?? expireTime;
             const source = alert.source || extracted?.source || "QWeather";
             const importance = alert.importance || WeatherAlerts.#ImportanceFromSeverity(alert.severity);
             const description = WeatherAlerts.#NormalizeWeatherAlertTitle(alert.description, alert.eventName);
@@ -103,7 +102,7 @@ export default class WeatherAlerts {
                 ...(eventEndTime ? { eventEndTime } : {}),
                 ...(eventOnsetTime ? { eventOnsetTime } : {}),
                 eventSource: context.eventSource ?? "CN",
-                expireTime,
+                ...(expireTime ? { expireTime } : {}),
                 issuedTime: alert.issuedTime,
                 ...(importance ? { importance } : {}),
                 messages,
@@ -116,7 +115,7 @@ export default class WeatherAlerts {
                 severity: alert.severity,
                 source,
                 ...(alert.token ? { token: alert.token } : {}),
-                urgency: cancelled ? "past" : alert.urgency || "unknown",
+                urgency,
             };
         });
     }
@@ -137,9 +136,9 @@ export default class WeatherAlerts {
         // as "Met"; WeatherKit clients consume this as the event summary.
         WeatherAlerts.#FillEnum(target, "phenomenon", source.eventName || source.phenomenon);
         WeatherAlerts.#FillText(target, "token", source.token);
-        const cancelled = WeatherAlerts.#IsCancelled(source);
-        WeatherAlerts.#FillResponses(target, cancelled ? { ...source, responses: ["allClear"] } : source);
-        WeatherAlerts.#FillFlatBufferEnum(target, "urgency", cancelled ? "past" : source.urgency);
+        const { urgency, responses } = WeatherAlerts.#Status(source);
+        WeatherAlerts.#FillResponses(target, responses);
+        WeatherAlerts.#FillFlatBufferEnum(target, "urgency", urgency);
         WeatherAlerts.#FillFlatBufferEnum(target, "severity", source.severity, ["UNKNOWN"]);
         WeatherAlerts.#FillFlatBufferEnum(target, "certainty", source.certainty);
         WeatherAlerts.#FillFlatBufferEnum(target, "importance", source.importance || WeatherAlerts.#ImportanceFromSeverity(source.severity));
@@ -162,7 +161,7 @@ export default class WeatherAlerts {
         const currentType = WeatherAlerts.#NormalizeAlertTypeText(current);
         const sameAlertType = Boolean(currentType) && currentType === WeatherAlerts.#NormalizeAlertTypeText(value);
         const enrichesUnleveledTitle = sameAlertType && !WeatherAlerts.#HasAlertColor(current);
-        const replaceGeneric = WeatherAlerts.#IsGenericDescription(current) && !WeatherAlerts.#IsGenericDescription(value);
+        const replaceGeneric = isGenericAlertTitle(current) && !isGenericAlertTitle(value);
         if (!currentKey || currentKey === eventNameKey || currentKey === phenomenonKey || enrichesUnleveledTitle || replaceGeneric) target.description = value;
     }
 
@@ -185,9 +184,13 @@ export default class WeatherAlerts {
         if (value !== undefined) target[key] = value;
     }
 
-    static #FillResponses(target, source) {
+    static #FillResponses(target, preferred) {
         if (Array.isArray(target?.responses) && target.responses.length) return;
-        const responses = WeatherAlerts.#BuildFlatBufferResponses(source.guidelines, source.responses);
+        const responses = [];
+        for (const response of preferred) {
+            const value = WeatherAlerts.#FlatBufferEnum("responses", response);
+            if (value && !responses.includes(value)) responses.push(value);
+        }
         if (responses.length) target.responses = responses;
     }
 
@@ -251,16 +254,16 @@ export default class WeatherAlerts {
 
     static #AlertTypeKey(alert) {
         const eventName = WeatherAlerts.#NormalizeAlertTypeText(alert?.eventName);
-        if (eventName && !WeatherAlerts.#IsGenericDescription(eventName)) return `event:${eventName}`;
+        if (eventName && !isGenericAlertTitle(eventName)) return `event:${eventName}`;
 
         const phenomenon = WeatherAlerts.#NormalizeAlertTypeText(alert?.phenomenon);
-        if (phenomenon && !WeatherAlerts.#IsGenericDescription(phenomenon) && !WeatherAlerts.#IsCAPCategory(phenomenon)) return `phenomenon:${phenomenon}`;
+        if (phenomenon && !isGenericAlertTitle(phenomenon) && !WeatherAlerts.#IsCAPCategory(phenomenon)) return `phenomenon:${phenomenon}`;
 
         const token = WeatherAlerts.#NormalizeMatchText(alert?.token);
         if (token && !["other", "unknown"].includes(token)) return `token:${token}`;
 
         const description = WeatherAlerts.#NormalizeAlertTypeText(alert?.description);
-        if (description && !WeatherAlerts.#IsGenericDescription(description)) return `description:${description}`;
+        if (description && !isGenericAlertTitle(description)) return `description:${description}`;
         return "";
     }
 
@@ -288,65 +291,42 @@ export default class WeatherAlerts {
         return Number.NEGATIVE_INFINITY;
     }
 
-    static #IsGenericDescription(value) {
-        return new Set(["恶劣天气", "惡劣天氣", "极端天气", "極端天氣", "severeweather", "severeweatheralert", "extremeweather", "extremeweatheralert", "weatheralert", "other", "unknown", "其他", "其它", "未知"]).has(WeatherAlerts.#NormalizeMatchText(value));
-    }
-
     /** Normalize provider headlines without losing CAP event names or levels. */
     static #NormalizeWeatherAlertTitle(description, eventName = "") {
         const title = String(description ?? "").trim();
-        const fallback = WeatherAlerts.#TrimWeatherAlertTitle(eventName);
+        const fallback = trimAlertTitle(eventName);
         if (!title) return fallback;
 
         const chinese = title.match(/^.+?(?:发布|發布|更新|变更|變更)\s*[:：]?\s*(.+)$/);
-        if (chinese?.[1]) return WeatherAlerts.#TrimWeatherAlertTitle(chinese[1]);
+        if (chinese?.[1]) return trimAlertTitle(chinese[1]);
 
         const issued = title.match(/^(.+?)\s+issued\b\s*[:：]?\s*(.+)$/i);
         if (issued?.[1] && issued?.[2]) {
-            const titleBeforeIssued = WeatherAlerts.#TrimWeatherAlertTitle(issued[1]);
+            const titleBeforeIssued = trimAlertTitle(issued[1]);
             const fallbackMatchesPrefix = Boolean(fallback) && WeatherAlerts.#NormalizeMatchText(fallback) === WeatherAlerts.#NormalizeMatchText(titleBeforeIssued);
             return fallbackMatchesPrefix ? fallback : WeatherAlerts.#FormatTranslatedEnglishAlertTitle(issued[2]) || fallback;
         }
 
         const issues = title.match(/^.+?\s+issues?\b\s*[:：]?\s*(.+)$/i);
-        return issues?.[1] ? WeatherAlerts.#FormatTranslatedEnglishAlertTitle(issues[1]) || fallback : WeatherAlerts.#TrimWeatherAlertTitle(title) || fallback;
+        return issues?.[1] ? WeatherAlerts.#FormatTranslatedEnglishAlertTitle(issues[1]) || fallback : trimAlertTitle(title) || fallback;
     }
 
     static #FormatTranslatedEnglishAlertTitle(title) {
-        return WeatherAlerts.#TrimWeatherAlertTitle(title)
+        return trimAlertTitle(title)
             .replace(/^(?:a|an|the)\s+/i, "")
             .replace(/\b\p{L}/gu, character => character.toUpperCase());
     }
 
-    static #TrimWeatherAlertTitle(title) {
-        return String(title ?? "")
-            .trim()
-            .replace(/\s*[[【][^\]】]+[\]】]\s*$/u, "")
-            .replace(/\s*[。．.]+\s*$/gu, "")
-            .replace(/预警信号$/u, "预警")
-            .replace(/預警信號$/u, "預警");
+    static #IsCancelled(alert) {
+        return alertCancellation(alert) === true;
     }
 
-    static #IsCancelled(alert) {
-        if (alert?.cancelled === true) return true;
-        if (
-            String(alert?.urgency ?? "")
-                .trim()
-                .toLowerCase() === "past"
-        )
-            return true;
-        if (
-            (alert?.responses ?? []).some(response =>
-                ["allclear", "all_clear"].includes(
-                    String(response ?? "")
-                        .trim()
-                        .replace(/[\s-]+/g, "")
-                        .toLowerCase(),
-                ),
-            )
-        )
-            return true;
-        return isWeatherAlertCancellationText(alert?.description, alert?.message);
+    static #Status(alert) {
+        if (WeatherAlerts.#IsCancelled(alert)) return { urgency: "past", responses: ["allClear"] };
+        // An older relay may have marked a partial or pending cancellation as final.
+        const urgency = WeatherAlerts.#FlatBufferEnum("urgency", alert.urgency) === "PAST" ? "unknown" : alert.urgency || "unknown";
+        const preferred = Array.isArray(alert.responses) ? alert.responses.filter(value => WeatherAlerts.#FlatBufferEnum("responses", value) !== "ALLCLEAR") : [];
+        return { urgency, responses: WeatherAlerts.#BuildResponses(alert.guidelines, preferred) };
     }
 
     static #SeverityRank(severity) {
@@ -373,21 +353,13 @@ export default class WeatherAlerts {
         }
         if (preferred.length) return preferred;
 
+        // Instructions for what to do after a warning ends are not status updates.
         const inferred = [];
         for (const guideline of guidelines ?? []) {
             const response = WeatherAlerts.#ResponseFromGuideline(guideline);
             if (response && !inferred.includes(response)) inferred.push(response);
         }
         return inferred.length ? inferred : guidelines?.length ? ["monitor"] : [];
-    }
-
-    static #BuildFlatBufferResponses(guidelines, preferredResponses = []) {
-        const responses = [];
-        for (const response of WeatherAlerts.#BuildResponses(guidelines, preferredResponses)) {
-            const value = WeatherAlerts.#FlatBufferEnum("responses", response);
-            if (value && !responses.includes(value)) responses.push(value);
-        }
-        return responses;
     }
 
     static #ResponseFromGuideline(guideline) {
@@ -404,7 +376,6 @@ export default class WeatherAlerts {
         if (/远离|避免|不要|切勿|勿|别/.test(text) || compact.includes("avoid") || compact.includes("stayaway") || compact.includes("keepaway") || compact.includes("donot") || compact.includes("dont")) return "avoid";
         if (/密切关注|持续关注|关注|留意|监测|观察|跟踪/.test(text) || compact.includes("monitor") || compact.includes("watch") || compact.includes("followup")) return "monitor";
         if (/评估|检查/.test(text) || compact.includes("assess") || compact.includes("inspect")) return "assess";
-        if (/解除|恢复正常/.test(text) || compact.includes("allclear")) return "allClear";
         if (/无需|不需|无须/.test(text) || compact.includes("none")) return "none";
         return null;
     }

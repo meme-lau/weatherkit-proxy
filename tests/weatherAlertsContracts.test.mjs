@@ -485,7 +485,7 @@ test("预警摘要只补缺失字段，并使用本仓库固定 schema 的枚举
 
     assert.equal(target.description, "高温橙色预警");
     assert.equal(target.phenomenon, "高温", "v2 摘要应使用具体 eventName，不能使用通用 CAP 分类");
-    assert.deepEqual(target.responses, ["PREPARE", "ALLCLEAR"]);
+    assert.deepEqual(target.responses, ["PREPARE"], "解除后的防御指南不能表示当前已解除");
     assert.equal(target.severity, "SEVERE");
     assert.equal(target.certainty, "LIKELY");
     assert.equal(target.importance, "HIGHER");
@@ -950,3 +950,58 @@ function createWeatherAlertRoot(providerName, alertOverrides, collectionOverride
     builder.finish(root);
     return builder.asUint8Array().slice();
 }
+
+for (const message of [
+    "目前尚未解除寒冷黄色预警信号。",
+    "目前不解除寒冷黄色预警信号。",
+    "解除部分地区的寒冷黄色预警信号。",
+    "解除寒冷黄色预警信号后方可恢复正常。",
+    "部分区域解除寒冷黄色预警，其余地区保持原预警。",
+    "Please wait for the all-clear before resuming normal activities.",
+    "预计明天上午解除寒冷黄色预警信号。",
+    "寒冷黄色预警信号解除后恢复正常。",
+    "解除甲区寒冷黄色预警信号，乙区寒冷黄色预警信号仍然维持生效。",
+    "解除甲区寒冷黄色预警信号，其余区域继续生效。",
+    "The cold warning has not been cancelled.",
+    "The warning will be cancelled tomorrow.",
+]) {
+    test(`do not infer an all-clear from: ${message}`, () => {
+        const page = `<div class="c-city-warning-events warning--yellow"><h3>测试气象台发布寒冷黄色预警</h3><p>发布日期：2026-12-09T10:05+08:00</p>
+            <p class="warning-events__txt">${message}</p><div class="warning-defense__txt"><p>危险解除后恢复正常。</p></div></div>`;
+        const extracted = QWeather.ExtractWeatherAlertPage(page);
+        assert.notEqual(extracted.alerts[0].cancelled, true);
+        const [detail] = WeatherAlerts.Build(extracted, { identifier: "test-101010100", language: "zh-CN" });
+        assert.notEqual(detail.urgency, "past");
+        assert.ok(!detail.responses.includes("allClear"));
+        const [summary] = WeatherAlerts.mergeAlerts([{ description: "恶劣天气", issuedTime: 1796781900, severity: "MODERATE", responses: [] }], extracted.alerts);
+        assert.equal(summary.description, "寒冷黄色预警");
+        assert.notEqual(summary.urgency, "PAST");
+        assert.ok(!summary.responses.includes("ALLCLEAR"));
+    });
+}
+
+for (const message of ["本市已将寒冷黄色预警信号解除。", "不再符合预警条件，现解除寒冷黄色预警。", "寒冷黄色预警信号已解除。", "The cold warning has been cancelled."]) {
+    test(`retain a confirmed all-clear: ${message}`, () => {
+        const [detail] = WeatherAlerts.Build({ alerts: [{ description: "寒冷黄色预警", message }] }, { language: "zh-CN" });
+        assert.equal(detail.urgency, "past");
+        assert.deepEqual(detail.responses, ["allClear"]);
+    });
+}
+
+test("ignore stale cancellation flags from older relays when the bulletin is explicitly active", () => {
+    const source = {
+        description: "寒冷黄色预警",
+        message: "目前尚未解除寒冷黄色预警信号。",
+        severity: "moderate",
+        issuedTime: "2026-12-09T02:05:00Z",
+        cancelled: true,
+        urgency: "past",
+        responses: ["allClear", "monitor"],
+    };
+    const [detail] = WeatherAlerts.Build({ alerts: [source] }, { language: "zh-CN" });
+    assert.notEqual(detail.urgency, "past");
+    assert.deepEqual(detail.responses, ["monitor"]);
+    const [summary] = WeatherAlerts.mergeAlerts([{ description: "极端天气", issuedTime: 1796781900, severity: "MODERATE", responses: [] }], [source]);
+    assert.notEqual(summary.urgency, "PAST");
+    assert.deepEqual(summary.responses, ["MONITOR"]);
+});

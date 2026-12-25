@@ -26,6 +26,15 @@ function normalizeCountry(value) {
     return /^[A-Z]{2}$/.test(country) ? country : undefined;
 }
 
+export function requestedDataSets(url) {
+    const values = url?.searchParams?.getAll("dataSets") ?? [];
+    const names = values
+        .flatMap(value => value.split(","))
+        .map(name => name.trim())
+        .filter(Boolean);
+    return [...new Set(names)];
+}
+
 export default function parseWeatherKitURL(url = new URL($request.url)) {
     Console.debug("☑️ parseWeatherKitURL");
     const WeatherKitRegExp = /^\/api\/(?<version>v1|v2|v3)\/(availability|weather)\/(?<locale>[A-Z0-9]+(?:-[A-Z0-9]+)*)\/(?<latitude>-?\d+\.?\d*)\/(?<longitude>-?\d+\.?\d*)$/i;
@@ -56,7 +65,7 @@ export default function parseWeatherKitURL(url = new URL($request.url)) {
         timezone,
         country,
         countrySource,
-        dataSets: url?.searchParams?.get("dataSets")?.split(",") || [],
+        dataSets: requestedDataSets(url),
     };
     Console.info("✅ parseWeatherKitURL", `🟧version: ${result.version} 🟧language: ${result.language} 🟧country: ${result.country}`);
     return result;

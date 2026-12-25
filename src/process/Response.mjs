@@ -9,8 +9,8 @@ import WeatherKit2 from "../class/WeatherKit2.mjs";
 import WeatherKit3 from "../class/WeatherKit3.mjs";
 import buildSettings from "../function/buildSettings.mjs";
 import database from "../function/database.mjs";
-import mergeWeatherKitAvailability from "../function/mergeWeatherKitAvailability.mjs";
 import matchWeatherAlerts from "../function/matchWeatherAlerts.mjs";
+import mergeWeatherKitAvailability from "../function/mergeWeatherKitAvailability.mjs";
 import { buildNativeAlertDetailsURL } from "../function/nativeAlertDetails.mjs";
 import parseWeatherKitURL from "../function/parseWeatherKitURL.mjs";
 import createWeatherAlertsTrace from "../function/weatherAlertsTrace.mjs";
@@ -610,8 +610,8 @@ async function InjectWeatherAlerts(weatherAlerts, Settings, enviroments, paramet
 
     const providerName = WeatherAlerts.ResolveProvider(Settings);
     if (!WeatherAlerts.CanUseProvider(Settings, providerName)) return weatherAlerts;
-    const hasMatch = alerts => matchWeatherAlerts(weatherAlerts.alerts, alerts).matched > 0;
-    const sourceAlerts = await enviroments.qWeather.WeatherAlertWeb(weatherAlerts.detailsUrl, requestHeaders, weatherAlerts.metadata.language || parameters.language, hasMatch);
+    const coverage = alerts => matchWeatherAlerts(weatherAlerts.alerts, alerts).matched / weatherAlerts.alerts.length;
+    const sourceAlerts = await enviroments.qWeather.WeatherAlertWeb(weatherAlerts.detailsUrl, requestHeaders, weatherAlerts.metadata.language || parameters.language, coverage);
     if (!Array.isArray(sourceAlerts?.alerts) || !sourceAlerts.alerts.length) return weatherAlerts;
     const identity = matchWeatherAlerts(weatherAlerts.alerts, sourceAlerts.alerts);
     const reasons = Object.fromEntries([...new Set(identity.reasons)].map(reason => [reason, identity.reasons.filter(value => value === reason).length]));

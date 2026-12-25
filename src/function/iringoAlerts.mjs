@@ -1,4 +1,5 @@
 import { Console } from "../utils/Console.mjs";
+import { alertCancellation } from "./isWeatherAlertCancellationText.mjs";
 import { alertIssuedTime, alertSeverity } from "./matchWeatherAlerts.mjs";
 
 const MAX_BYTES = 512 * 1024;
@@ -29,7 +30,7 @@ function fromBulletin(row, areaId, attributionURL) {
     if (typeof row.issuedTime !== "string" || !alertIssuedTime(row.issuedTime) || !alertSeverity(row.severity)) return;
     if (!Array.isArray(row.messages) || !row.messages.length || row.messages.length > 3 || !row.messages.every(m => validText(m?.text, 32768))) return;
     const [message, standard, guide] = row.messages.map(m => m.text);
-    const cancelled = row.urgency === "past" || (Array.isArray(row.responses) && row.responses.includes("allClear"));
+    const cancelled = alertCancellation({ description: row.description, message, urgency: row.urgency, responses: row.responses });
     return {
         areaId,
         areaName: row.areaName,

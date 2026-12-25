@@ -35,6 +35,7 @@ for (const version of ["v2", "v3"]) {
         const [wind, cold] = alerts();
         wind.description = "恶劣天气";
         wind.severity = "MODERATE";
+        wind.expireTime = issuedTime + 7200;
         cold.description = "寒冷";
         const source = encode(version, { metadata: { language: "zh-CN", providerName: "Apple" }, detailsUrl: sourceURL, alerts: [wind, cold] });
         const coldBlock = block("寒冷黄色预警", "yellow");
@@ -61,7 +62,12 @@ for (const version of ["v2", "v3"]) {
         assert.match(url.searchParams.get("ids"), /^wk3_/);
         page = windBlock + coldBlock;
         const read = async () => (await app.request(`https://proxy.example/p/${config}/api/v1/weatherAlerts${url.search}`)).json();
-        assert.deepEqual(identities(await read()), expected);
+        const details = await read();
+        assert.deepEqual(identities(details), expected);
+        assert.deepEqual(
+            details.map(detail => Date.parse(detail.expireTime) / 1000),
+            [wind.expireTime, cold.expireTime],
+        );
         page = block("大雾黄色预警", "yellow") + coldBlock;
         assert.deepEqual(await read(), []);
     });
@@ -174,6 +180,15 @@ test("altered native payloads and mismatched region suffixes are rejected before
             payload.alerts[0].extra = "unexpected";
         },
         payload => {
+            payload.alerts[0].expireTime = "1796781900";
+        },
+        payload => {
+            payload.alerts[0].eventEndTime = -1;
+        },
+        payload => {
+            payload.alerts[0].cancelled = "false";
+        },
+        payload => {
             payload.alerts[0].issuedTime = "1796781900";
         },
     ]) {
@@ -198,4 +213,62 @@ test("a newer page announcement cannot be attached to an older cached Apple UUID
     const response = await app.request(`https://proxy.example/api/v1/weatherAlerts?${url.searchParams}`);
     assert.deepEqual(await response.json(), []);
     assert.equal(calls, 1);
+});
+
+for (const version of ["v2", "v3"]) {
+    for (const scenario of ["repeated dataSets", "level suffix", "Apple expiry", "status change"]) {
+        test(`${version} preserves alert identity and details across ${scenario}`, async t => {
+            const original = { ...alerts()[1], description: "极端天气", eventEndTime: issuedTime + 7200 };
+            const source = encode(version, { metadata: { language: "zh-CN", providerName: "Apple" }, detailsUrl: sourceURL, alerts: [original] });
+            const query = scenario === "repeated dataSets" ? "dataSets=currentWeather&dataSets=weatherAlerts,weatherAlerts" : "dataSets=weatherAlerts";
+            let page = block(scenario === "level suffix" ? "寒冷黄色预警信号[III/较重]。" : "寒冷黄色预警", "yellow");
+            let forwarded;
+            let fetched = 0;
+            t.mock.method(globalThis, "fetch", async input => {
+                const url = new URL(input);
+                if (url.hostname === "weatherkit.apple.com") {
+                    forwarded = url.search;
+                    return new Response(source, { headers: { "content-type": "application/vnd.apple.flatbuffer" } });
+                }
+                fetched++;
+                return new Response(page, { headers: { "content-type": "text/html" } });
+            });
+            const response = await app.request(`https://proxy.example/p/${config}/api/${version}/weather/zh-Hans/22.5/114?country=CN&${query}`);
+            const buffer = new ByteBuffer(new Uint8Array(await response.arrayBuffer()));
+            const product = version === "v3" ? WeatherKit3.decodeProducts(buffer, ["weatherAlerts"]).products.weatherAlerts : WeatherKit2.decode(buffer, ["weatherAlerts"]).weatherAlerts;
+            assert.equal(forwarded, `?country=CN&${query}`);
+            assert.equal(fetched, 1);
+            assert.equal(product.alerts[0].description, "寒冷黄色预警");
+            const url = new URL(product.detailsUrl);
+            assert.match(url.searchParams.get("ids"), /^wk3_/);
+            const read = async () => (await app.request(`https://proxy.example/p/${config}/api/v1/weatherAlerts${url.search}`)).json();
+            if (scenario === "status change") {
+                page = block("寒冷黄色预警", "yellow").replace("发布", "解除");
+                assert.deepEqual(await read(), []);
+                return;
+            }
+            const [detail] = await read();
+            assert.equal(detail?.id, original.id);
+            assert.equal(detail.description, "寒冷黄色预警");
+            if (scenario === "Apple expiry") {
+                assert.equal(Date.parse(detail.expireTime) / 1000, original.expireTime);
+                assert.equal(Date.parse(detail.eventEndTime) / 1000, original.eventEndTime);
+            }
+        });
+    }
+}
+
+test("old native links and public pages still work without fabricating an expiry", async t => {
+    const event = { id: alerts()[1].id, description: "雷电黄色预警", issuedTime, areaId: "101010100", severity: "MODERATE" };
+    const payload = { region: "test-101010100", alerts: [event] };
+    const old = `wk3_${Buffer.from(JSON.stringify(payload)).toString("base64url")}-101010100`;
+    t.mock.method(globalThis, "fetch", async () => new Response(html, { headers: { "content-type": "text/html" } }));
+    for (const ids of [old, payload.region]) {
+        const res = await app.request(`https://proxy.example/api/v1/weatherAlerts?lang=zh-CN&ids=${ids}`);
+        const data = await res.json();
+        const detail = data.find(item => item.description === event.description);
+        assert.ok(detail);
+        assert.equal(detail.expireTime, undefined);
+        if (ids === old) assert.equal(detail.id, event.id);
+    }
 });

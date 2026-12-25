@@ -103,3 +103,30 @@ test("unresolved or conflicting alerts cannot take a bulletin by elimination", (
         );
     }
 });
+
+test("use the concrete Apple phenomenon before assigning a generic title by elimination", () => {
+    const cold = source({ description: "寒冷黄色预警", eventName: undefined });
+    const wind = source({ description: "强季风黄色预警", eventName: undefined });
+    const generic = apple({ description: "恶劣天气", phenomenon: "雷电" });
+    const named = apple({ id: "00000000-0000-4000-8000-000000000002", description: "寒冷" });
+    WeatherAlerts.mergeAlerts([generic, named], [cold, wind]);
+    assert.equal(generic.description, "恶劣天气");
+    assert.equal(named.description, "寒冷黄色预警");
+    const specific = apple({ description: "极端天气警报。", phenomenon: "强季风" });
+    WeatherAlerts.mergeAlerts([specific], [cold, wind]);
+    assert.equal(specific.description, "强季风黄色预警");
+    for (const phenomenon of ["Other", "Met", "11B01", "其他", "未知"]) {
+        const alert = apple({ description: "极端天气警报", phenomenon });
+        WeatherAlerts.mergeAlerts([alert], [wind]);
+        assert.equal(alert.description, "强季风黄色预警");
+    }
+});
+
+test("a cancellation cannot rename a known active alert or attach allClear when responses are empty", () => {
+    for (const status of [{ urgency: "EXPECTED", responses: [] }, { urgency: "UNKNOWN", responses: ["MONITOR"] }, { urgency: "IMMEDIATE" }]) {
+        const target = apple(status);
+        const before = structuredClone(target);
+        WeatherAlerts.mergeAlerts([target], [source({ description: "测试气象台解除雷电黄色预警", cancelled: true, urgency: "past", responses: ["allClear"] })]);
+        assert.deepEqual(target, before);
+    }
+});

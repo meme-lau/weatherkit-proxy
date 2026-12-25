@@ -274,3 +274,59 @@ for (const version of ["v2", "v3"]) {
         assert.equal((await read())[0]?.messages[0].text, "和风公告");
     });
 }
+
+test("relay all-clear flags cannot override an explicitly active bulletin", async t => {
+    const state = setup(t);
+    state.fallback = () => Response.json([{ ...bulletin, urgency: "past", responses: ["allClear"], messages: [{ text: "目前尚未解除强季风蓝色预警信号。" }] }]);
+    const [detail] = await details();
+    assert.notEqual(detail.urgency, "past");
+    assert.ok(!detail.responses.includes("allClear"));
+});
+
+for (const version of ["v2", "v3"]) {
+    test(`${version} prefer complete coverage over a faster partial result, retaining partial matches at the deadline`, async t => {
+        const state = setup(t);
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        const issuedTime = Date.parse(bulletin.issuedTime) / 1000;
+        const alerts = [
+            { id: "00000000-0000-4000-8000-000000000001", description: "恶劣天气", severity: "MINOR", issuedTime, responses: [] },
+            { id: "00000000-0000-4000-8000-000000000002", description: "寒冷", severity: "MODERATE", issuedTime, responses: [] },
+        ];
+        state.apple = appleAlert(version, { page, issued: bulletin.issuedTime, alerts });
+        const cold = { ...bulletin, description: "寒冷黄色预警", severity: "moderate" };
+        const windPage = await html().text();
+        const coldPage = windPage.replace("warning--blue", "warning--yellow").replace("强季风蓝色", "寒冷黄色");
+        const webPage = text => new Response(text, { headers: { "Content-Type": "text/html" } });
+        const summary = async () => {
+            const result = await GET(new Request(`${proxy}/api/${version}/weather/zh-Hans/22.5/114.1?country=CN&dataSets=weatherAlerts`));
+            const bytes = new ByteBuffer(new Uint8Array(await result.arrayBuffer()));
+            return version === "v2" ? WeatherKit2.decode(bytes, ["weatherAlerts"]).weatherAlerts : WeatherKit3.decodeProducts(bytes, ["weatherAlerts"]).products.weatherAlerts;
+        };
+        for (const fastPage of [false, true]) {
+            const slow = Promise.withResolvers();
+            state.primary = () => (fastPage ? webPage(coldPage) : slow.promise);
+            state.fallback = () => (fastPage ? slow.promise : Response.json([cold]));
+            const pending = summary();
+            await new Promise(setImmediate);
+            slow.resolve(fastPage ? Response.json([cold, bulletin]) : webPage(windPage + coldPage));
+            const product = await pending;
+            assert.deepEqual(
+                product.alerts.map(a => a.description),
+                ["强季风蓝色预警", "寒冷黄色预警"],
+            );
+            assert.match(product.detailsUrl, /ids=wk3_/);
+        }
+        state.primary = req => new Promise((_, reject) => req.signal.addEventListener("abort", () => reject(req.signal.reason), { once: true }));
+        state.fallback = () => Response.json([cold]);
+        const pending = summary();
+        await new Promise(setImmediate);
+        t.mock.timers.tick(4000);
+        const product = await pending;
+        assert.deepEqual(
+            product.alerts.map(a => a.description),
+            ["恶劣天气", "寒冷黄色预警"],
+        );
+        assert.equal(product.detailsUrl, page);
+        assert.equal(state.calls.at(-2).signal.aborted, true);
+    });
+}
